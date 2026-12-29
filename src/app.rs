@@ -255,15 +255,39 @@ impl App {
             Wish::Press(_) => {}
         }
     }
-}
-
-impl App {
     /// The menu of the ball. It needs a window that can take the focus, and that is the one of the icon.
     fn menu(&self) {
         match self.tray.load(Ordering::Relaxed) {
             0 => {}
             h => tray::menu_of_the_ball(h),
         }
+    }
+}
+
+#[cfg(any(test, target_os = "macos"))]
+impl App {
+    pub fn new_for_test(
+        folder: std::path::PathBuf,
+        runtime: tokio::runtime::Handle,
+        buttons: StopButton,
+        ball: Ball,
+    ) -> Arc<Self> {
+        let (orders, _rx) = unbounded_channel();
+        Arc::new(Self {
+            ball,
+            buttons,
+            folder,
+            orders,
+            work: Mutex::default(),
+            face: Mutex::default(),
+            fresh: AtomicBool::new(false),
+            read: Mutex::default(),
+            guiding: AtomicBool::new(false),
+            hidden: AtomicBool::new(false),
+            heard: Mutex::new(Heard::Typing),
+            tray: AtomicIsize::new(0),
+            runtime,
+        })
     }
 }
 

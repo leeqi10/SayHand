@@ -586,10 +586,106 @@ bool sh_app_localized_names(const char *app_path, char *zh_buf, size_t zh_cap, c
 @property (nonatomic, strong) SCStream *stream;
 @property (nonatomic, strong) ShCaptureDelegate *delegate;
 @property (nonatomic, strong) dispatch_queue_t queue;
+@property (nonatomic, assign) uint32_t displayID;
 @end
 
 @implementation ShCaptureHandle
 @end
+
+static NSLock *g_excl_lock = nil;
+static NSMutableSet<NSNumber *> *g_excluded_windows = nil;
+static NSHashTable<ShCaptureHandle *> *g_active_streams = nil;
+static dispatch_queue_t g_filter_queue = nil;
+
+static void sh_init_excl_state(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        g_excl_lock = [[NSLock alloc] init];
+        g_excluded_windows = [[NSMutableSet alloc] init];
+        g_active_streams = [NSHashTable weakObjectsHashTable];
+        g_filter_queue = dispatch_queue_create("com.sayhand.capture.filter", DISPATCH_QUEUE_SERIAL);
+    });
+}
+
+static NSArray<SCWindow *> *sh_excluded_sc_windows(SCShareableContent *content) {
+    sh_init_excl_state();
+    [g_excl_lock lock];
+    NSSet<NSNumber *> *ids = [g_excluded_windows copy];
+    [g_excl_lock unlock];
+    if (ids.count == 0 || !content) {
+        return @[];
+    }
+    NSMutableArray<SCWindow *> *excl = [NSMutableArray array];
+    for (SCWindow *w in content.windows) {
+        if ([ids containsObject:@((uint32_t)w.windowID)]) {
+            [excl addObject:w];
+        }
+    }
+    return excl;
+}
+
+void sh_refresh_capture_filters(void) {
+    sh_init_excl_state();
+    dispatch_async(g_filter_queue, ^{
+        @autoreleasepool {
+            [g_excl_lock lock];
+            NSArray<ShCaptureHandle *> *handles = [g_active_streams allObjects];
+            [g_excl_lock unlock];
+            if (handles.count == 0) {
+                return;
+            }
+            [SCShareableContent getShareableContentWithCompletionHandler:^(SCShareableContent *sc, NSError *err) {
+                (void)err;
+                if (!sc) {
+                    return;
+                }
+                NSArray<SCWindow *> *excl = sh_excluded_sc_windows(sc);
+                for (ShCaptureHandle *h in handles) {
+                    if (atomic_load(&h.delegate->_stopped)) {
+                        continue;
+                    }
+                    SCDisplay *target = nil;
+                    for (SCDisplay *d in sc.displays) {
+                        if (d.displayID == h.displayID) {
+                            target = d;
+                            break;
+                        }
+                    }
+                    if (!target) {
+                        continue;
+                    }
+                    SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:target excludingWindows:excl];
+                    [h.stream updateContentFilter:filter completionHandler:nil];
+                }
+            }];
+        }
+    });
+}
+
+void sh_register_excluded_window(uint32_t window_id, bool excluded) {
+    if (window_id == 0) {
+        return;
+    }
+    sh_init_excl_state();
+    bool changed = false;
+    [g_excl_lock lock];
+    NSNumber *key = @(window_id);
+    if (excluded) {
+        if (![g_excluded_windows containsObject:key]) {
+            [g_excluded_windows addObject:key];
+            changed = true;
+        }
+    } else {
+        if ([g_excluded_windows containsObject:key]) {
+            [g_excluded_windows removeObject:key];
+            changed = true;
+        }
+    }
+    [g_excl_lock unlock];
+    if (changed) {
+        sh_refresh_capture_filters();
+    }
+}
 
 void *sh_capture_start(
     uint32_t display_id,
@@ -643,7 +739,8 @@ void *sh_capture_start(
             return NULL;
         }
 
-        SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:target excludingWindows:@[]];
+        NSArray<SCWindow *> *excl = sh_excluded_sc_windows(content);
+        SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:target excludingWindows:excl];
         SCStreamConfiguration *cfg = [[SCStreamConfiguration alloc] init];
         cfg.width = width;
         cfg.height = height;
@@ -686,6 +783,11 @@ void *sh_capture_start(
         handle.stream = stream;
         handle.delegate = delegate;
         handle.queue = queue;
+        handle.displayID = display_id;
+        sh_init_excl_state();
+        [g_excl_lock lock];
+        [g_active_streams addObject:handle];
+        [g_excl_lock unlock];
         return (void *)CFBridgingRetain(handle);
     }
 }
@@ -708,6 +810,10 @@ void sh_capture_stop(void *ptr) {
             return;
         }
         ShCaptureHandle *handle = (ShCaptureHandle *)CFBridgingRelease(ptr);
+        sh_init_excl_state();
+        [g_excl_lock lock];
+        [g_active_streams removeObject:handle];
+        [g_excl_lock unlock];
         [handle.delegate deactivate];
         dispatch_semaphore_t sem = dispatch_semaphore_create(0);
         [handle.stream stopCaptureWithCompletionHandler:^(NSError *err) {
