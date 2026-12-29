@@ -55,6 +55,8 @@ unsafe extern "C" {
         bypass_buf: *mut c_char,
         bypass_cap: usize,
     ) -> bool;
+    pub fn sh_network_online() -> bool;
+    pub fn sh_locale_is_chinese() -> bool;
 }
 
 /// Non-blocking POSIX `flock`. Returns `Ok(true)` if acquired, `Ok(false)` if held by another opener.
@@ -81,6 +83,16 @@ pub fn system_proxy() -> Option<(String, String)> {
     }
     let b = crate::macos::bridge::cbuf_to_string(&bypass);
     Some((s, b))
+}
+
+/// Check macOS network path satisfaction via `NWPathMonitor`.
+pub fn network_online() -> bool {
+    unsafe { sh_network_online() }
+}
+
+/// Return true if macOS preferred language starts with `zh`.
+pub fn locale_is_chinese() -> bool {
+    unsafe { sh_locale_is_chinese() }
 }
 
 #[allow(dead_code)]

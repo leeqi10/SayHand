@@ -30,6 +30,7 @@ fn main() {
                 "QuartzCore",
                 "Security",
                 "SystemConfiguration",
+                "Network",
             ] {
                 println!("cargo:rustc-link-lib=framework={fw}");
             }

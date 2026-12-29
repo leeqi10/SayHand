@@ -274,4 +274,21 @@ mod tests {
         drop(log);
         std::fs::remove_dir_all(&d).unwrap();
     }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn active_log_is_marked_in_use_by_flock() {
+        let d = folder("flock");
+        let log = Log::open(&d, false).unwrap();
+        log.ev("test", json!({"ok": true}));
+        let path = std::fs::read_dir(&d).unwrap().next().unwrap().unwrap().path();
+        assert!(in_use(&path));
+        tidy(&d, 0, 1);
+        assert_eq!(names(&d).len(), 1, "active log must not be deleted by tidy");
+        drop(log);
+        assert!(!in_use(&path));
+        tidy(&d, 0, 1);
+        assert!(names(&d).is_empty(), "closed log can be deleted by tidy");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 }

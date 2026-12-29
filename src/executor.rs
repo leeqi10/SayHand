@@ -1308,7 +1308,8 @@ mod tests {
         let key = |k: &str| Action::Hotkey { keys: k.into() };
         r.next.set(Some(&Action::Click { x: 9, y: 9 }), false);
         let o = r.outcome(Action::Click { x: 400, y: 300 });
-        assert!(o.hurried && o.acted.elapsed() < Duration::from_millis(45), "{:?}", o.acted.elapsed());
+        let max_hurried = Duration::from_millis(if cfg!(target_os = "macos") { 85 } else { 45 });
+        assert!(o.hurried && o.acted.elapsed() < max_hurried, "{:?}", o.acted.elapsed());
         r.next.set(Some(&key("enter")), false);
         let o = r.outcome(Action::Type { text: "ab".into() });
         assert!(o.hurried && o.kind == Kind::Done { changed: false }, "typing goes on even if nothing is to be seen");

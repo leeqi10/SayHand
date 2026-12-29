@@ -85,9 +85,16 @@ impl Lang {
         if cfg!(test) || unsafe { GetUserDefaultUILanguage() } & 0x3FF == CHINESE { Self::Zh } else { Self::En }
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     fn of_windows() -> Self {
-        // M3/M5: detect macOS locale via LANG / NSLocale.
+        if cfg!(test) {
+            return Self::Zh;
+        }
+        if crate::macos::crypto_bridge::locale_is_chinese() { Self::Zh } else { Self::En }
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    fn of_windows() -> Self {
         if cfg!(test) {
             return Self::Zh;
         }
@@ -918,5 +925,11 @@ mod tests {
         assert_eq!(Config::load(&path, None, Some(AuthMode::Chatgpt)).unwrap().provider.auth, AuthMode::Chatgpt);
         assert!(Config::load(&path, Some("deepseek"), Some(AuthMode::Chatgpt)).is_err());
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_nslocale_check_runs_cleanly() {
+        let _zh = crate::macos::crypto_bridge::locale_is_chinese();
     }
 }
