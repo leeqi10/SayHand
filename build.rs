@@ -7,9 +7,11 @@ fn main() {
         if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
             println!("cargo:rerun-if-changed=src/macos/bridge.m");
             println!("cargo:rerun-if-changed=src/macos/ui_bridge.m");
+            println!("cargo:rerun-if-changed=src/macos/crypto_bridge.m");
             cc::Build::new()
                 .file("src/macos/bridge.m")
                 .file("src/macos/ui_bridge.m")
+                .file("src/macos/crypto_bridge.m")
                 .flag("-fobjc-arc")
                 .flag("-Wno-deprecated-declarations")
                 .compile("sayhand_macos_bridge");
@@ -26,6 +28,8 @@ fn main() {
                 "AppKit",
                 "WebKit",
                 "QuartzCore",
+                "Security",
+                "SystemConfiguration",
             ] {
                 println!("cargo:rustc-link-lib=framework={fw}");
             }

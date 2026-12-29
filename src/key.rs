@@ -143,7 +143,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn what_was_entered_is_kept_where_nobody_can_read_it() {
         let safe = Safe(std::env::temp_dir().join(format!("sayhand-safe-{}", std::process::id())));

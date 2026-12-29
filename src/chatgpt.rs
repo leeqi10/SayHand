@@ -98,7 +98,10 @@ struct Store(PathBuf);
 
 impl Store {
     fn usual() -> Result<Self> {
+        #[cfg(windows)]
         let home = std::env::var_os("USERPROFILE").context("缺少 USERPROFILE")?;
+        #[cfg(not(windows))]
+        let home = std::env::var_os("HOME").context("缺少 HOME")?;
         Ok(Self(PathBuf::from(home).join(concat!(".", env!("CARGO_PKG_NAME"))).join("chatgpt.dat")))
     }
 
@@ -153,7 +156,18 @@ impl Store {
             }
             bail!("登录信息被另一个进程占用")
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        {
+            let f = OpenOptions::new().write(true).create(true).truncate(false).open(&path)?;
+            for _ in 0..400 {
+                if crate::macos::crypto_bridge::try_flock(&f, true)? {
+                    return Ok(f);
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            bail!("登录信息被另一个进程占用")
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
         Ok(OpenOptions::new().write(true).create(true).truncate(false).open(&path)?)
     }
 }
@@ -586,7 +600,10 @@ pub async fn login(fresh: bool) -> Result<Arc<Plan>> {
     // OpenAI's terms ask for this before the first data are handled
     println!("登录后，对话文字和屏幕截图会从本机直接发送给 OpenAI，计入你的 ChatGPT 订阅。{APP} 没有服务器，只在本机加密保存登录凭据和账号邮箱；{APP} logout 退出登录。隐私说明见 README。");
     println!("在浏览器中登录 ChatGPT，并授权 {APP} 使用订阅。浏览器没有自动打开时，手动访问：\n{url}\n");
+    #[cfg(windows)]
     let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url.as_str()]).spawn();
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(url.as_str()).spawn();
     let wait = wait_for_browser(listener, attempt.state.clone(), s.client.clone());
     let (code, client) = tokio::time::timeout(Duration::from_secs(900), wait).await.context("等待登录超时")??;
 

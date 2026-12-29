@@ -307,11 +307,16 @@ impl Accounts {
 
     /// Try the key, keep it, and use it. `to`: "voice", only to hear the user, "open", the same, and all the time. The error is for the page.
     pub async fn connect(&self, who: Who, key: &str, to: &str) -> Result<(), String> {
+        let safe = Safe::usual().context(NO_HOME).map_err(|e| format!("{e:#}"))?;
+        self.connect_with_safe(&safe, who, key, to).await
+    }
+
+    pub(crate) async fn connect_with_safe(&self, safe: &Safe, who: Who, key: &str, to: &str) -> Result<(), String> {
         let p = self.config().named(who.api().name())?;
         let sane = Key::from(&p.key_env, key).map_err(|_| t(BAD_KEY.0, BAD_KEY.1))?;
         try_key(&p, &sane).await?;
         let keep = || -> Result<()> {
-            Safe::usual().context(NO_HOME)?.put(&p.key_env, key)?;
+            safe.put(&p.key_env, key)?;
             self.write(match to {
                 "voice" => hear_with(who),
                 "open" => [hear_with(who), talk(true, &self.config())].concat(),
@@ -349,7 +354,10 @@ impl Accounts {
     }
 }
 
+#[cfg(windows)]
 const NO_HOME: &str = "USERPROFILE?";
+#[cfg(not(windows))]
+const NO_HOME: &str = "HOME?";
 const BAD_KEY: (&str, &str) = ("API Key 无效", "Invalid API key");
 const NO_LINE: (&str, &str) = ("无法连接", "Can’t connect");
 

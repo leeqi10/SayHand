@@ -108,7 +108,15 @@ fn sum_up(path: &Path, today: &str) -> Result<()> {
         const SHARE_READ: u32 = 1;
         OpenOptions::new().read(true).share_mode(SHARE_READ).open(path)?
     };
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    let mut file = {
+        let f = OpenOptions::new().read(true).open(path)?;
+        if !crate::macos::crypto_bridge::try_flock(&f, true)? {
+            anyhow::bail!("ledger is in use by another handle");
+        }
+        f
+    };
+    #[cfg(not(any(windows, target_os = "macos")))]
     let mut file = OpenOptions::new().read(true).open(path)?;
     file.read_to_string(&mut text)?;
     let (mut days, mut rest) = (std::collections::BTreeMap::<String, (f64, u64)>::new(), String::new());
@@ -149,6 +157,8 @@ impl Ledger {
             }
         }
         let file = OpenOptions::new().create(true).append(true).open(path)?;
+        #[cfg(target_os = "macos")]
+        let _ = crate::macos::crypto_bridge::try_flock(&file, false);
         let inner = Inner { file, total, today: spent_today, day, held: 0.0, run: 0.0, by: HashMap::new(), worth: 0.0 };
         Ok(Self { inner: Arc::new(Mutex::new(inner)), budget, price, plan: false })
     }

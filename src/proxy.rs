@@ -122,9 +122,14 @@ fn windows_system() -> Option<System> {
     Some(System { server, bypass })
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 fn windows_system() -> Option<System> {
-    // M4/M5: read macOS system proxy via SystemConfiguration / scutil.
+    let (server, bypass) = crate::macos::crypto_bridge::system_proxy()?;
+    Some(System { server, bypass })
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn windows_system() -> Option<System> {
     None
 }
 
@@ -413,5 +418,23 @@ mod tests {
             }
         };
         tokio::time::timeout(std::time::Duration::from_secs(5), run).await.unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_system_proxy_reads_and_parses_cleanly() {
+        let live = windows_system();
+        if let Some(sys) = &live {
+            assert!(!sys.server.is_empty());
+        }
+        // Verify resolver handles macOS SCDynamicStoreCopyProxies-style entries
+        let sys = || Some(System {
+            server: "http=127.0.0.1:12450;https=127.0.0.1:12450".into(),
+            bypass: "*.local;169.254/16;<local>".into(),
+        });
+        assert_eq!(resolve_in(&Mode::System, sys, "https", "api.deepseek.com", Some(443)).unwrap().as_str(), "http://127.0.0.1:12450/");
+        assert_eq!(resolve_in(&Mode::System, sys, "https", "127.0.0.1", Some(1234)), None);
+        assert_eq!(resolve_in(&Mode::System, sys, "https", "printer.local", Some(443)), None);
+        assert_eq!(resolve_in(&Mode::System, sys, "https", "intranet", Some(443)), None);
     }
 }

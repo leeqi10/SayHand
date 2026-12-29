@@ -5,6 +5,7 @@
 
 pub mod ball;
 pub mod bridge;
+pub mod crypto_bridge;
 pub mod displays;
 pub mod input;
 pub mod input_hook;
