@@ -9,12 +9,14 @@ use crate::pointer_lease::{Lease, Verdict};
 use crate::overlay::{Press, StopButton};
 #[cfg(windows)]
 use anyhow::anyhow;
+#[cfg(not(target_os = "macos"))]
 use anyhow::Result;
 #[cfg(windows)]
 use std::cell::RefCell;
 use std::sync::Arc;
 #[cfg(windows)]
 use std::sync::atomic::Ordering;
+#[cfg(not(target_os = "macos"))]
 use std::sync::atomic::AtomicU64;
 use std::time::{Duration, Instant};
 #[cfg(windows)]
@@ -222,7 +224,7 @@ impl Core {
     }
 
     /// What a press on the mouse means for the keys that are held: `mouse` says what it means for everything else.
-    fn clicked(&mut self, m: Mouse, injected: bool, now: Instant) -> Vec<GuardEv> {
+    pub(crate) fn clicked(&mut self, m: Mouse, injected: bool, now: Instant) -> Vec<GuardEv> {
         match &mut self.chord {
             Some(c) if !injected && matches!(m, Mouse::Button(_, true) | Mouse::Wheel) => c.clicked(now),
             _ => vec![],
@@ -389,7 +391,11 @@ impl Drop for Hooks {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+#[allow(unused_imports)]
+pub use crate::macos::input_hook::{Hooks, start};
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub struct Hooks;
 
 /// Install the hooks on a dedicated thread. `generation` is bumped right inside the hook, so the executor stops without
@@ -418,7 +424,7 @@ pub fn start(core: Core, generation: Arc<AtomicU64>, on: impl Fn(GuardEv) + Send
     rx.recv()?
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn start(_core: Core, _generation: Arc<AtomicU64>, _on: impl Fn(GuardEv) + Send + 'static) -> Result<Hooks> {
     anyhow::bail!("macOS 键鼠监听尚未实现（M1: CGEventTap）")
 }

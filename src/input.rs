@@ -64,6 +64,10 @@ pub trait InputSink: Send {
     fn start_menu_open(&self) -> bool {
         false
     }
+    /// Platform-direct app launch. Returns `None` to fall back to the Start Menu key sequence.
+    fn open_app(&mut self, _name: &str) -> Option<bool> {
+        None
+    }
 }
 
 /// Lower-case path of the program that owns a window, or "".
@@ -87,7 +91,12 @@ pub fn real_start_menu_open() -> bool {
     ["\\searchhost.exe", "\\startmenuexperiencehost.exe", "\\searchapp.exe"].iter().any(|e| path.ends_with(e))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn real_start_menu_open() -> bool {
+    crate::macos::input::real_start_menu_open()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn real_start_menu_open() -> bool {
     false
 }
@@ -111,7 +120,12 @@ pub fn real_front_title() -> String {
     String::from_utf16_lossy(&t[..n.max(0) as usize])
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn real_front_title() -> String {
+    crate::macos::input::real_front_title()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn real_front_title() -> String {
     String::new()
 }
@@ -140,7 +154,12 @@ pub fn real_pointer() -> ((i32, i32), Vec<&'static str>) {
     ((p.x, p.y), keys.iter().filter(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0).map(|k| k.1).collect())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn real_pointer() -> ((i32, i32), Vec<&'static str>) {
+    crate::macos::input::real_pointer()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn real_pointer() -> ((i32, i32), Vec<&'static str>) {
     ((0, 0), vec![])
 }
@@ -156,7 +175,12 @@ pub fn real_untouched() -> Duration {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn real_untouched() -> Duration {
+    crate::macos::input::real_untouched()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn real_untouched() -> Duration {
     Duration::ZERO
 }
@@ -166,7 +190,12 @@ pub fn real_foreground() -> u64 {
     unsafe { GetForegroundWindow().0 as u64 }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn real_foreground() -> u64 {
+    crate::macos::input::real_foreground()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn real_foreground() -> u64 {
     0
 }
@@ -210,6 +239,8 @@ pub struct RealInput {
     held: Vec<u16>,
     #[cfg(windows)]
     buttons: Vec<Button>,
+    #[cfg(target_os = "macos")]
+    mac: crate::macos::input::MacInput,
 }
 
 #[cfg(windows)]
@@ -247,7 +278,12 @@ pub fn tell(keys: &[(u16, bool)]) -> bool {
     send(&keys.iter().map(|&(vk, down)| pressed(vk, down, USERS)).collect::<Vec<_>>())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn tell(keys: &[(u16, bool)]) -> bool {
+    crate::macos::input::tell(keys)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn tell(_keys: &[(u16, bool)]) -> bool {
     false
 }
@@ -352,7 +388,50 @@ impl InputSink for RealInput {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+impl InputSink for RealInput {
+    fn cursor(&self) -> (i32, i32) {
+        self.mac.cursor()
+    }
+    fn move_to(&mut self, x: i32, y: i32) -> bool {
+        self.mac.move_to(x, y)
+    }
+    fn button(&mut self, b: Button, down: bool) -> bool {
+        self.mac.button(b, down)
+    }
+    fn key(&mut self, vk: u16, down: bool) -> bool {
+        self.mac.key(vk, down)
+    }
+    fn unicode(&mut self, unit: u16) -> bool {
+        self.mac.unicode(unit)
+    }
+    fn wheel(&mut self, delta: i32) -> bool {
+        self.mac.wheel(delta)
+    }
+    fn foreground(&self) -> u64 {
+        self.mac.foreground()
+    }
+    fn out_of_reach(&self) -> bool {
+        self.mac.out_of_reach()
+    }
+    fn modifiers_held(&self) -> bool {
+        self.mac.modifiers_held()
+    }
+    fn buttons_held(&self) -> bool {
+        self.mac.buttons_held()
+    }
+    fn start_menu_open(&self) -> bool {
+        self.mac.start_menu_open()
+    }
+    fn release_but(&mut self, keys: &[u16], button: Option<Button>) {
+        self.mac.release_but(keys, button);
+    }
+    fn open_app(&mut self, name: &str) -> Option<bool> {
+        self.mac.open_app(name)
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 impl InputSink for RealInput {
     fn cursor(&self) -> (i32, i32) {
         (0, 0)
@@ -378,7 +457,7 @@ impl InputSink for RealInput {
     fn release_but(&mut self, _keys: &[u16], _button: Option<Button>) {}
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 impl Drop for RealInput {
     fn drop(&mut self) {
         self.release_but(&[], None);

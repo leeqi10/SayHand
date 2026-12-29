@@ -1,23 +1,18 @@
 # TASK_STATE
 
 ## 当前里程碑
-- **M0 骨架**（已完成，待沐沐审核）
+- **M1 手脚**（分支 `m1-hands-and-feet`，代码已编译通过，正在做单测与实机验收）
 
 ## 已完成项
-1. 建立 `upstream`（`Lenfaa/SayHand`，`pushurl = no_push`）与 `mac-port` / `m0-skeleton` 分支。
-2. 本机安装 Rust 1.101.0（`stable-aarch64-apple-darwin`）与 Homebrew `cmake` 4.5.2（供 `opusic-sys` 编译）。
-3. 隔离 `Cargo.toml` 与 `build.rs` 的 Windows 专属依赖和资源编译。
-4. 7 个纯 Windows 模块通过 `#[cfg_attr(not(windows), path = "macos/...")]` 重定向到 `src/macos/` 占位存根（原文件 0 改动，方便每周同步上游）。
-5. 14 个含跨平台逻辑的文件 + `config.rs`/`trouble.rs` 两处裸 `#[link]` FFI 完成最小 `#[cfg(windows)]` / `#[cfg(not(windows))]` 隔离。
-6. 验证通过：`cargo build` 0 errors，`./target/debug/sayhand --help` 正常，`cargo test --no-fail-fast` 基线 444 passed / 15 failed / 2 ignored（均已归因到 M3/M4 存根、POSIX `flock` 与 macOS 定时抖动）。
-7. 写入完整计划文档：`~/Documents/SayHand-mac移植计划.md`。
+1. 从 `mac-port` 拉出 `m1-hands-and-feet` 分支。
+2. `Cargo.toml` / `build.rs` 接入 `cc` 编译 `src/macos/bridge.m`（ARC + 8 个 macOS 系统框架链接）。
+3. 统一坐标系为 CoreGraphics 逻辑点（`Display.scale = 100`），避免混合 DPI（Retina 2x + 副屏 1x）重叠与 2x 点击偏移；物理像素信息保留于 `DisplayMeta`。
+4. 完成 `src/macos/{bridge,permissions,keys,displays,capture,input,input_hook,start_menu,mod}.rs`。
+5. 最小化接入共享文件：`src/{main,displays,input,input_hook,start_menu,executor}.rs`（`InputSink::open_app` 默认 `None`，Windows 路径零破坏）。
+6. `cargo build` 通过：0 errors / 58 warnings（新增 macOS 代码 0 warnings）。
 
-## 修改文件列表
-- `Cargo.toml`, `build.rs`
-- `src/macos/{annotate_window,ball,capture,settings_window,tray,type_box,wincrypt}.rs`
-- `src/{agent,app,chatgpt,config,console_input,displays,input,input_hook,key,ledger,log,main,overlay,proxy,start_menu,trouble}.rs`
-
-## 下一步待办（沐沐审完后）
-- 从 `mac-port` 创建 `m1-hands-and-feet` 分支。
-- 实现 M1 手脚：ScreenCaptureKit 截图、`CGGetActiveDisplayList` 多屏、`CGEvent` 键鼠、`CGEventTap` 监听、AX 权限检查、`/Applications` 列表扫描。
-- 验收打开记事本/备忘录或文本编辑。
+## 下一步待办
+- 运行 `cargo test --no-fail-fast` 验证基线无回退且新增 M1 单测通过。
+- 运行 `sayhand check` 与 `sayhand run --execute --start --once 3` 冒烟。
+- 执行实机验收测试（ScreenCaptureKit 截图 + `--execute` 打开文本编辑输入中文/英文 + 未打标事件即时接管急停），并直接查看截图确认渲染效果。
+- 更新 `TASK_STATE.md` 与 `~/Documents/SayHand-mac移植计划.md`，合并回 `mac-port` 并仅推送 `origin`。

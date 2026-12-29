@@ -1,0 +1,121 @@
+//! macOS TCC permission checks and user-friendly Chinese guidance.
+#![allow(dead_code)]
+
+use crate::macos::bridge;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Status {
+    pub screen_capture: bool,
+    pub accessibility: bool,
+    pub input_monitoring: bool,
+}
+
+impl Status {
+    pub fn ok_for_execute(&self) -> bool {
+        self.screen_capture && self.accessibility
+    }
+
+    pub fn format_lines(&self) -> Vec<String> {
+        let mark = |ok: bool| if ok { "已授权" } else { "未授权" };
+        vec![
+            format!("屏幕录制：{}", mark(self.screen_capture)),
+            format!("辅助功能：{}", mark(self.accessibility)),
+            format!("输入监控：{}", mark(self.input_monitoring)),
+        ]
+    }
+}
+
+pub fn is_accessibility_trusted() -> bool {
+    unsafe { bridge::sh_is_accessibility_trusted(false) }
+}
+
+pub fn is_screen_capture_granted() -> bool {
+    unsafe { bridge::sh_preflight_screen_capture() }
+}
+
+pub fn is_input_monitoring_granted() -> bool {
+    unsafe { bridge::sh_preflight_listen_event() }
+}
+
+pub fn check() -> Status {
+    Status {
+        screen_capture: is_screen_capture_granted(),
+        accessibility: is_accessibility_trusted(),
+        input_monitoring: is_input_monitoring_granted(),
+    }
+}
+
+pub fn print_guidance(status: &Status, need_execute: bool) {
+    let mut missing = vec![];
+    if !status.screen_capture {
+        missing.push("系统设置 → 隐私与安全性 → 录屏与系统录音（屏幕录制）");
+    }
+    if need_execute && !status.accessibility {
+        missing.push("系统设置 → 隐私与安全性 → 辅助功能");
+    }
+    if !status.input_monitoring {
+        missing.push("系统设置 → 隐私与安全性 → 输入监控");
+    }
+    if missing.is_empty() {
+        return;
+    }
+    println!("macOS 权限提示：请为当前宿主应用（终端 / IDE / SayHand）开启以下权限，并重启程序：");
+    for item in missing {
+        println!("  - {item}");
+    }
+}
+
+pub fn prompt_missing(need_execute: bool) -> Status {
+    let mut status = check();
+    if cfg!(test) {
+        return status;
+    }
+    if !status.screen_capture {
+        let _ = unsafe { bridge::sh_request_screen_capture() };
+    }
+    if need_execute && !status.accessibility {
+        let _ = unsafe { bridge::sh_is_accessibility_trusted(true) };
+    }
+    if !status.input_monitoring {
+        let _ = unsafe { bridge::sh_request_listen_event() };
+    }
+    status = check();
+    status
+}
+
+pub fn check_and_warn(execute: bool) -> Status {
+    let status = check();
+    if !status.screen_capture || (execute && !status.accessibility) || !status.input_monitoring {
+        print_guidance(&status, execute);
+    }
+    status
+}
+
+pub fn open_screen_capture_settings() {
+    bridge::open_privacy_pane("Privacy_ScreenCapture");
+}
+
+pub fn open_accessibility_settings() {
+    bridge::open_privacy_pane("Privacy_Accessibility");
+}
+
+pub fn open_input_monitoring_settings() {
+    bridge::open_privacy_pane("Privacy_ListenEvent");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn permission_status_formats_clearly() {
+        let ok = Status { screen_capture: true, accessibility: true, input_monitoring: true };
+        assert!(ok.ok_for_execute());
+        assert_eq!(ok.format_lines(), vec!["屏幕录制：已授权", "辅助功能：已授权", "输入监控：已授权"]);
+
+        let missing = Status { screen_capture: false, accessibility: false, input_monitoring: true };
+        assert!(!missing.ok_for_execute());
+        assert_eq!(missing.format_lines()[0], "屏幕录制：未授权");
+        assert_eq!(missing.format_lines()[1], "辅助功能：未授权");
+    }
+}
