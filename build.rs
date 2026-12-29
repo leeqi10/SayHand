@@ -12,6 +12,7 @@ fn main() {
                 .flag("-Wno-deprecated-declarations")
                 .compile("sayhand_macos_bridge");
             for fw in [
+                "AVFoundation",
                 "ScreenCaptureKit",
                 "CoreMedia",
                 "CoreVideo",

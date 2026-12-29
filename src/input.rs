@@ -68,6 +68,10 @@ pub trait InputSink: Send {
     fn open_app(&mut self, _name: &str) -> Option<bool> {
         None
     }
+    /// Whether the named app is already the frontmost application.
+    fn is_front_app(&self, _name: &str) -> bool {
+        false
+    }
 }
 
 /// Lower-case path of the program that owns a window, or "".
@@ -428,6 +432,9 @@ impl InputSink for RealInput {
     }
     fn open_app(&mut self, name: &str) -> Option<bool> {
         self.mac.open_app(name)
+    }
+    fn is_front_app(&self, name: &str) -> bool {
+        self.mac.is_front_app(name)
     }
 }
 

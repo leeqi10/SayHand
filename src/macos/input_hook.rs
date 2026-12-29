@@ -70,7 +70,11 @@ extern "C" fn on_event(ctx: *mut c_void, ev: *const bridge::ShEventData) -> bool
                 2 => false,
                 _ => mac_keys::modifier_is_down(vk, ev.flags),
             };
-            let held = mac_keys::flags_to_held(ev.flags);
+            let held = if ev.kind == 3 {
+                mac_keys::flags_to_held(mac_keys::flags_before_modifier(vk, down, ev.flags))
+            } else {
+                mac_keys::flags_to_held(ev.flags)
+            };
             let (evs, hide, tell) = st.core.press((vk, 0), down, injected, held, now);
             for g in evs {
                 emit(&st.generation, &*st.on, g);

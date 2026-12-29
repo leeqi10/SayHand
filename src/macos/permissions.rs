@@ -8,6 +8,7 @@ pub struct Status {
     pub screen_capture: bool,
     pub accessibility: bool,
     pub input_monitoring: bool,
+    pub microphone: bool,
 }
 
 impl Status {
@@ -21,6 +22,7 @@ impl Status {
             format!("屏幕录制：{}", mark(self.screen_capture)),
             format!("辅助功能：{}", mark(self.accessibility)),
             format!("输入监控：{}", mark(self.input_monitoring)),
+            format!("麦克风：{}", mark(self.microphone)),
         ]
     }
 }
@@ -37,11 +39,17 @@ pub fn is_input_monitoring_granted() -> bool {
     unsafe { bridge::sh_preflight_listen_event() }
 }
 
+pub fn is_microphone_granted() -> bool {
+    // AVAuthorizationStatusAuthorized == 3
+    unsafe { bridge::sh_microphone_auth_status() == 3 }
+}
+
 pub fn check() -> Status {
     Status {
         screen_capture: is_screen_capture_granted(),
         accessibility: is_accessibility_trusted(),
         input_monitoring: is_input_monitoring_granted(),
+        microphone: is_microphone_granted(),
     }
 }
 
@@ -55,6 +63,9 @@ pub fn print_guidance(status: &Status, need_execute: bool) {
     }
     if !status.input_monitoring {
         missing.push("系统设置 → 隐私与安全性 → 输入监控");
+    }
+    if !status.microphone {
+        missing.push("系统设置 → 隐私与安全性 → 麦克风");
     }
     if missing.is_empty() {
         return;
@@ -79,13 +90,16 @@ pub fn prompt_missing(need_execute: bool) -> Status {
     if !status.input_monitoring {
         let _ = unsafe { bridge::sh_request_listen_event() };
     }
+    if !status.microphone {
+        let _ = unsafe { bridge::sh_request_microphone_access() };
+    }
     status = check();
     status
 }
 
 pub fn check_and_warn(execute: bool) -> Status {
     let status = check();
-    if !status.screen_capture || (execute && !status.accessibility) || !status.input_monitoring {
+    if !status.screen_capture || (execute && !status.accessibility) || !status.input_monitoring || !status.microphone {
         print_guidance(&status, execute);
     }
     status
@@ -103,19 +117,27 @@ pub fn open_input_monitoring_settings() {
     bridge::open_privacy_pane("Privacy_ListenEvent");
 }
 
+pub fn open_microphone_settings() {
+    bridge::open_privacy_pane("Privacy_Microphone");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn permission_status_formats_clearly() {
-        let ok = Status { screen_capture: true, accessibility: true, input_monitoring: true };
+        let ok = Status { screen_capture: true, accessibility: true, input_monitoring: true, microphone: true };
         assert!(ok.ok_for_execute());
-        assert_eq!(ok.format_lines(), vec!["屏幕录制：已授权", "辅助功能：已授权", "输入监控：已授权"]);
+        assert_eq!(
+            ok.format_lines(),
+            vec!["屏幕录制：已授权", "辅助功能：已授权", "输入监控：已授权", "麦克风：已授权"]
+        );
 
-        let missing = Status { screen_capture: false, accessibility: false, input_monitoring: true };
+        let missing = Status { screen_capture: false, accessibility: false, input_monitoring: true, microphone: false };
         assert!(!missing.ok_for_execute());
         assert_eq!(missing.format_lines()[0], "屏幕录制：未授权");
         assert_eq!(missing.format_lines()[1], "辅助功能：未授权");
+        assert_eq!(missing.format_lines()[3], "麦克风：未授权");
     }
 }

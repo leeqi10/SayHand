@@ -326,9 +326,38 @@ pub fn modifier_is_down(vk: u16, flags: u64) -> bool {
     }
 }
 
+/// Return the `CGEventFlags` state *before* a modifier transition occurred.
+/// On macOS, `kCGEventFlagsChanged` reports flags *after* the key changed, whereas
+/// `input_hook::Core::key` expects the pre-transition modifier state (matching Windows `WH_KEYBOARD_LL`).
+pub fn flags_before_modifier(vk: u16, down: bool, flags: u64) -> u64 {
+    if !down {
+        return flags;
+    }
+    let (dev, sibling, generic) = match vk {
+        VK_LCTRL | CTRL => (DEV_LCTRL, DEV_RCTRL, FLAG_CTRL),
+        RIGHT_CTRL => (DEV_RCTRL, DEV_LCTRL, FLAG_CTRL),
+        VK_LALT | ALT => (DEV_LALT, DEV_RALT, FLAG_ALT),
+        RIGHT_ALT => (DEV_RALT, DEV_LALT, FLAG_ALT),
+        VK_LSHIFT | SHIFT => (DEV_LSHIFT, DEV_RSHIFT, FLAG_SHIFT),
+        VK_RSHIFT => (DEV_RSHIFT, DEV_LSHIFT, FLAG_SHIFT),
+        WIN => (DEV_LCMD, DEV_RCMD, FLAG_CMD),
+        VK_RWIN => (DEV_RCMD, DEV_LCMD, FLAG_CMD),
+        _ => return flags,
+    };
+    let mut out = flags & !dev;
+    if out & sibling == 0 {
+        out &= !generic;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::annotate::Watch;
+    use crate::input_hook::{Core, GuardEv};
+    use crate::keys::{Combo, Hold, to_hold};
+    use std::time::Instant;
 
     #[test]
     fn roundtrip_covers_common_keys() {
@@ -370,5 +399,57 @@ mod tests {
         // Distinguish left vs right when both device masks exist.
         assert!(modifier_is_down(RIGHT_ALT, FLAG_ALT | DEV_RALT));
         assert!(!modifier_is_down(VK_LALT, FLAG_ALT | DEV_RALT));
+    }
+
+    #[test]
+    fn flags_changed_hotkeys_work_with_core() {
+        let now = Instant::now();
+        let make = |talk: Option<Hold>| {
+            Core::new(
+                Combo::parse("ctrl+alt+shift+f9").unwrap(),
+                Combo::parse("ctrl+alt+shift+enter").unwrap(),
+                Default::default(),
+                Watch::default(),
+                Default::default(),
+            )
+            .talking_with(talk)
+        };
+
+        // 1. Right Option alone triggers Talk(true) / Talk(false) and is swallowed.
+        let mut core = make(to_hold("right_option"));
+        let down_flags = FLAG_ALT | DEV_RALT;
+        let held_down = flags_to_held(flags_before_modifier(RIGHT_ALT, true, down_flags));
+        assert_eq!(held_down, 0);
+        assert_eq!(core.press((RIGHT_ALT, 0), true, false, held_down, now), (vec![GuardEv::Talk(true)], true, vec![]));
+        assert_eq!(core.press((RIGHT_ALT, 0), false, false, flags_to_held(0), now), (vec![GuardEv::Talk(false)], true, vec![]));
+
+        // 2. Shift + Right Option is NOT Talk (treated as foreground shortcut / Takeover).
+        let mut core = make(to_hold("right_option"));
+        let shift_ralt = FLAG_SHIFT | DEV_LSHIFT | FLAG_ALT | DEV_RALT;
+        let held = flags_to_held(flags_before_modifier(RIGHT_ALT, true, shift_ralt));
+        assert_eq!(held, 4);
+        assert_eq!(core.press((RIGHT_ALT, 0), true, false, held, now).0, vec![GuardEv::Takeover(crate::input_hook::Touch::Key)]);
+
+        // 3. Left Option + Right Option is NOT Talk (treated as foreground shortcut / Takeover).
+        let mut core = make(to_hold("right_option"));
+        let both_alt = FLAG_ALT | DEV_LALT | DEV_RALT;
+        let held = flags_to_held(flags_before_modifier(RIGHT_ALT, true, both_alt));
+        assert_eq!(held, 2);
+        assert_eq!(core.press((RIGHT_ALT, 0), true, false, held, now).0, vec![GuardEv::Takeover(crate::input_hook::Touch::Key)]);
+
+        // 4. Ctrl + Option chord triggers Talk(true) on second key and Talk(false) on release.
+        let mut core = make(to_hold("ctrl+option"));
+        let c_held = flags_to_held(flags_before_modifier(VK_LCTRL, true, FLAG_CTRL | DEV_LCTRL));
+        assert_eq!(core.press((VK_LCTRL, 0), true, false, c_held, now).0, vec![]);
+        let ca_flags = FLAG_CTRL | DEV_LCTRL | FLAG_ALT | DEV_LALT;
+        let ca_held = flags_to_held(flags_before_modifier(VK_LALT, true, ca_flags));
+        assert_eq!(ca_held, 1);
+        assert_eq!(core.press((VK_LALT, 0), true, false, ca_held, now).0, vec![GuardEv::Talk(true)]);
+        assert_eq!(core.press((VK_LALT, 0), false, false, flags_to_held(FLAG_CTRL | DEV_LCTRL), now).0, vec![GuardEv::Talk(false)]);
+
+        // 5. F8 push-to-talk works cleanly.
+        let mut core = make(to_hold("f8"));
+        assert_eq!(core.press((0x77, 0), true, false, 0, now), (vec![GuardEv::Talk(true)], true, vec![]));
+        assert_eq!(core.press((0x77, 0), false, false, 0, now), (vec![GuardEv::Talk(false)], true, vec![]));
     }
 }

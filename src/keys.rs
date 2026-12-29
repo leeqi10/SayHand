@@ -13,7 +13,7 @@ pub const TAB: u16 = 0x09;
 pub fn vk(name: &str) -> Option<u16> {
     Some(match name {
         "ctrl" | "control" => CTRL,
-        "alt" | "option" => ALT,
+        "alt" | "option" | "opt" => ALT,
         "shift" => SHIFT,
         "win" | "windows" | "super" | "meta" | "cmd" => WIN,
         "enter" | "return" => ENTER,
@@ -88,7 +88,7 @@ pub fn to_hold(name: &str) -> Option<Hold> {
     let name = name.trim().to_lowercase().replace([' ', '-'], "_");
     let k = match name.as_str() {
         "right_ctrl" | "rctrl" | "right_control" => RIGHT_CTRL,
-        "right_alt" | "ralt" | "altgr" => RIGHT_ALT,
+        "right_alt" | "ralt" | "altgr" | "right_option" | "roption" | "right_opt" => RIGHT_ALT,
         "mouse4" | "mouse_4" => MOUSE4,
         "mouse5" | "mouse_5" => MOUSE5,
         n => vk(n)?,
@@ -139,7 +139,12 @@ const LONG: [(&str, &str); 6] = [("pageup", "Page Up"), ("pagedown", "Page Down"
 pub fn pretty(combo: &str) -> String {
     match to_hold(combo) {
         Some(Hold::Key(RIGHT_CTRL)) => return t("右 Ctrl", "Right Ctrl").into(),
-        Some(Hold::Key(RIGHT_ALT)) => return t("右 Alt", "Right Alt").into(),
+        Some(Hold::Key(RIGHT_ALT)) => {
+            #[cfg(target_os = "macos")]
+            return t("右 Option", "Right Option").into();
+            #[cfg(not(target_os = "macos"))]
+            return t("右 Alt", "Right Alt").into();
+        }
         Some(Hold::Key(MOUSE4)) => return t("鼠标侧键（后）", "Mouse button 4").into(),
         Some(Hold::Key(MOUSE5)) => return t("鼠标侧键（前）", "Mouse button 5").into(),
         _ => {}
@@ -211,6 +216,7 @@ mod tests {
         assert_eq!(Combo::parse("win+r").unwrap().keys, vec![WIN, b'R' as u16]);
         assert!(Combo::parse("ctrl+banana").is_err());
         assert_eq!((to_hold("f8"), to_hold(" Right Ctrl "), to_hold("mouse5")), (Some(Hold::Key(0x77)), Some(Hold::Key(RIGHT_CTRL)), Some(Hold::Key(MOUSE5))));
+        assert_eq!((to_hold("right_option"), to_hold("Right Option"), to_hold("roption"), to_hold("ctrl+option")), (Some(Hold::Key(RIGHT_ALT)), Some(Hold::Key(RIGHT_ALT)), Some(Hold::Key(RIGHT_ALT)), Some(Hold::Mods(3))));
         assert_eq!((to_hold("Ctrl + Alt"), to_hold("win+ctrl"), to_hold("alt+shift")), (Some(Hold::Mods(3)), Some(Hold::Mods(9)), Some(Hold::Mods(6))));
         assert_eq!(pretty("ctrl+alt"), "Ctrl+Alt");
         assert!(["ctrl", "alt", "a", "space", "ctrl+ctrl", "ctrl+a", "ctrl+", "right_ctrl+alt", "", "banana"].iter().all(|k| to_hold(k).is_none()));

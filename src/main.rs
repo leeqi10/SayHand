@@ -361,7 +361,16 @@ fn mic(cfg: &config::Config) -> Result<()> {
             (_, l) if l < level_meter::VOICE => format!("仅底噪，最大 {db} dB"),
             _ => format!("有声音，最大 {db} dB"),
         };
-        println!("{}. {}{}：{word}", i + 1, h.info.name, if h.info.default { "（Windows 默认）" } else { "" });
+        println!(
+            "{}. {}{}：{word}",
+            i + 1,
+            h.info.name,
+            if h.info.default {
+                if cfg!(windows) { "（Windows 默认）" } else { "（系统默认）" }
+            } else {
+                ""
+            }
+        );
         log.ev("mic_test", serde_json::json!({"name": h.info.name, "default": h.info.default, "samples": h.samples, "loudest_db": db, "error": h.error}));
         if h.loudest >= level_meter::VOICE && best.is_none_or(|b| h.loudest > b.loudest) {
             best = Some(h);
