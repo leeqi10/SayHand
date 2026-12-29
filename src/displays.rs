@@ -68,9 +68,13 @@ pub fn list() -> Vec<Display> {
     sorted(v)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 pub fn list() -> Vec<Display> {
-    // M1: enumerate displays via CoreGraphics (CGGetActiveDisplayList).
+    crate::macos::displays::list()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn list() -> Vec<Display> {
     vec![]
 }
 
@@ -101,7 +105,12 @@ pub fn front(displays: &[Display]) -> (u64, Option<usize>) {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn front(displays: &[Display]) -> (u64, Option<usize>) {
+    crate::macos::displays::front(displays)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn front(_displays: &[Display]) -> (u64, Option<usize>) {
     (0, None)
 }
@@ -283,7 +292,7 @@ mod tests {
         assert_eq!(v.follow(7, Some(1)), Some(1), "plugged in again, with the same window on it");
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn real_displays_can_be_listed() {
         let all = list();

@@ -2,6 +2,29 @@
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=assets");
+    #[cfg(target_os = "macos")]
+    {
+        if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+            println!("cargo:rerun-if-changed=src/macos/bridge.m");
+            cc::Build::new()
+                .file("src/macos/bridge.m")
+                .flag("-fobjc-arc")
+                .flag("-Wno-deprecated-declarations")
+                .compile("sayhand_macos_bridge");
+            for fw in [
+                "ScreenCaptureKit",
+                "CoreMedia",
+                "CoreVideo",
+                "CoreGraphics",
+                "CoreFoundation",
+                "ApplicationServices",
+                "Foundation",
+                "AppKit",
+            ] {
+                println!("cargo:rustc-link-lib=framework={fw}");
+            }
+        }
+    }
     #[cfg(windows)]
     {
         if std::env::var_os("CARGO_CFG_WINDOWS").is_none() {

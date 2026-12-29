@@ -35,6 +35,8 @@ mod level_meter;
 mod listener;
 mod live_rtc;
 mod log;
+#[cfg(target_os = "macos")]
+mod macos;
 mod memory;
 mod overlay;
 mod phrases;
@@ -290,6 +292,34 @@ fn check(cfg: &config::Config) -> Result<()> {
         println!("  可用：{m}");
     }
     let all = displays::list();
+    #[cfg(target_os = "macos")]
+    {
+        let meta = macos::displays::list_meta();
+        for (i, m) in meta.iter().enumerate() {
+            let d = m.display;
+            if m.backing_scale_pct > 100 {
+                println!(
+                    "{}：{}x{}（逻辑点），({}, {})，Retina {}%（{}x{}）",
+                    displays::name_zh(&all, i),
+                    d.w,
+                    d.h,
+                    d.x,
+                    d.y,
+                    m.backing_scale_pct,
+                    m.pixel_w,
+                    m.pixel_h
+                );
+            } else {
+                println!("{}：{}x{}，({}, {})，{}%", displays::name_zh(&all, i), d.w, d.h, d.x, d.y, m.backing_scale_pct);
+            }
+        }
+        let perms = macos::permissions::check();
+        for line in perms.format_lines() {
+            println!("权限 / {line}");
+        }
+        macos::permissions::print_guidance(&perms, true);
+    }
+    #[cfg(not(target_os = "macos"))]
     for (i, d) in all.iter().enumerate() {
         println!("{}：{}x{}，({}, {})，{}%", displays::name_zh(&all, i), d.w, d.h, d.x, d.y, d.scale);
     }
@@ -514,8 +544,13 @@ async fn run(mut cfg: config::Config, prompts: prompts::Prompts, mut args: Args,
             Hearing::Open(s) => println!("语音：直接说话，{}；没有人说话时不联网", s.name()),
         }
         println!("模式：{}", if execute { "执行" } else { "仅记录" });
+        #[cfg(windows)]
         if execute && !input::we_are_elevated() {
             println!("权限：非管理员，无法操作以管理员身份运行的窗口");
+        }
+        #[cfg(target_os = "macos")]
+        {
+            macos::permissions::check_and_warn(execute);
         }
         if !cfg.session.ask_first {
             println!("ask_first = false：发送、删除、付款等步骤不再确认");

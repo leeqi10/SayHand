@@ -709,25 +709,35 @@ impl Executor {
             }
             Action::OpenApp { name } => {
                 let front = self.body.foreground();
-                // win would close a start menu that is still open, for example after a correction; its search text is replaced instead
-                if self.body.start_menu_open() {
-                    self.single(gen_, &key("ctrl+a"), Some(basis), started)?;
-                } else if !self.single(gen_, &key("win"), Some(basis), started)? && !self.practice {
-                    return Err(Kind::Failed(NO_START));
-                }
-                self.live(gen_)?;
-                // search results come in after the text, so give them a little longer to settle
-                let normal = self.settle;
-                self.settle.quiet = normal.quiet.max(Duration::from_millis(200));
-                self.search = true;
-                let typed = self.single(gen_, &Action::Type { text: one_line(name) }, None, started);
-                (self.settle, self.search) = (normal, false);
-                let typed = typed?;
-                self.live(gen_)?;
-                if !typed && !self.practice {
-                    return Err(Kind::Failed(NO_NAME));
-                }
-                let changed = self.enter_and_wait(gen_, started)?;
+                let changed = if let Some(ok) = self.body.open_app(&one_line(name)) {
+                    self.live(gen_)?;
+                    if !ok && !self.practice {
+                        return Err(Kind::Failed(NO_NAME));
+                    }
+                    started.get_or_insert_with(Instant::now);
+                    self.last_press = Instant::now();
+                    self.store.settle(self.last_press, self.settle, || self.generation.load(Ordering::Relaxed) != gen_)
+                } else {
+                    // win would close a start menu that is still open, for example after a correction; its search text is replaced instead
+                    if self.body.start_menu_open() {
+                        self.single(gen_, &key("ctrl+a"), Some(basis), started)?;
+                    } else if !self.single(gen_, &key("win"), Some(basis), started)? && !self.practice {
+                        return Err(Kind::Failed(NO_START));
+                    }
+                    self.live(gen_)?;
+                    // search results come in after the text, so give them a little longer to settle
+                    let normal = self.settle;
+                    self.settle.quiet = normal.quiet.max(Duration::from_millis(200));
+                    self.search = true;
+                    let typed = self.single(gen_, &Action::Type { text: one_line(name) }, None, started);
+                    (self.settle, self.search) = (normal, false);
+                    let typed = typed?;
+                    self.live(gen_)?;
+                    if !typed && !self.practice {
+                        return Err(Kind::Failed(NO_NAME));
+                    }
+                    self.enter_and_wait(gen_, started)?
+                };
                 // the start menu is gone long before a slow program is there; until then the keys would go to the window from before
                 if !matches!(self.next.get(), 0 | Next::POINTER | Next::WAIT) && !self.practice {
                     let t0 = Instant::now();
