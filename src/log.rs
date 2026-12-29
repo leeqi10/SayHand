@@ -3,8 +3,11 @@
 use crate::config;
 use anyhow::Result;
 use serde_json::{Value, json};
-use std::fs::{File, OpenOptions};
+use std::fs::File;
+#[cfg(windows)]
+use std::fs::OpenOptions;
 use std::io::Write;
+#[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -139,9 +142,15 @@ fn is_run_log(name: &str) -> bool {
 }
 
 /// Some process has it open for writing.
+#[cfg(windows)]
 fn in_use(path: &Path) -> bool {
     const SHARE_READ_AND_DELETE: u32 = 1 | 4;
     OpenOptions::new().read(true).share_mode(SHARE_READ_AND_DELETE).open(path).is_err()
+}
+
+#[cfg(not(windows))]
+fn in_use(_path: &Path) -> bool {
+    false
 }
 
 /// Delete run logs older than `keep_days`, then the oldest until the rest is no larger than `max_total` bytes. 0: no limit.
@@ -217,6 +226,7 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_log_that_is_being_written_stays() {
         let d = folder("busy");

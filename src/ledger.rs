@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
+#[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -101,9 +102,14 @@ const LARGE: u64 = 1 << 20;
 /// Replace the entries of each past day by one line with their sum. The totals the limits rely on stay the same. Left alone while another
 /// process has the ledger open.
 fn sum_up(path: &Path, today: &str) -> Result<()> {
-    const SHARE_READ: u32 = 1;
     let mut text = String::new();
-    let mut file = OpenOptions::new().read(true).share_mode(SHARE_READ).open(path)?;
+    #[cfg(windows)]
+    let mut file = {
+        const SHARE_READ: u32 = 1;
+        OpenOptions::new().read(true).share_mode(SHARE_READ).open(path)?
+    };
+    #[cfg(not(windows))]
+    let mut file = OpenOptions::new().read(true).open(path)?;
     file.read_to_string(&mut text)?;
     let (mut days, mut rest) = (std::collections::BTreeMap::<String, (f64, u64)>::new(), String::new());
     for l in text.lines() {

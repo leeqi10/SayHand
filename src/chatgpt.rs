@@ -11,6 +11,7 @@ use reqwest::{Client, StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fs::{File, OpenOptions};
+#[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -142,13 +143,18 @@ impl Store {
     async fn lock(&self) -> Result<File> {
         std::fs::create_dir_all(self.0.parent().context("没有文件夹")?)?;
         let path = self.0.with_extension("lock");
-        for _ in 0..400 {
-            if let Ok(f) = OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).open(&path) {
-                return Ok(f);
+        #[cfg(windows)]
+        {
+            for _ in 0..400 {
+                if let Ok(f) = OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).open(&path) {
+                    return Ok(f);
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            bail!("登录信息被另一个进程占用")
         }
-        bail!("登录信息被另一个进程占用")
+        #[cfg(not(windows))]
+        Ok(OpenOptions::new().write(true).create(true).truncate(false).open(&path)?)
     }
 }
 

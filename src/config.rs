@@ -74,6 +74,7 @@ pub enum Lang {
 
 impl Lang {
     /// What Windows shows its own windows in. Whoever does not read Chinese gets English.
+    #[cfg(windows)]
     fn of_windows() -> Self {
         #[link(name = "kernel32")]
         unsafe extern "system" {
@@ -82,6 +83,16 @@ impl Lang {
         const CHINESE: u16 = 4;
         // tests must not depend on where they run
         if cfg!(test) || unsafe { GetUserDefaultUILanguage() } & 0x3FF == CHINESE { Self::Zh } else { Self::En }
+    }
+
+    #[cfg(not(windows))]
+    fn of_windows() -> Self {
+        // M3/M5: detect macOS locale via LANG / NSLocale.
+        if cfg!(test) {
+            return Self::Zh;
+        }
+        let lang = std::env::var("LC_ALL").or_else(|_| std::env::var("LANG")).unwrap_or_default();
+        if lang.is_empty() || lang.to_lowercase().starts_with("zh") { Self::Zh } else { Self::En }
     }
 
     pub fn name(self) -> &'static str {
