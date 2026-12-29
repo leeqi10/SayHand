@@ -303,6 +303,11 @@ async fn tunnel(proxy: &Url, target: &str) -> io::Result<TcpStream> {
 }
 
 #[cfg(test)]
+pub fn resolve_for_test(scheme: &str, host: &str, port: Option<u16>) -> Option<Url> {
+    resolve(scheme, host, port)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use tokio::net::TcpListener;

@@ -64,6 +64,11 @@ impl Safe {
         Some(Self(PathBuf::from(home).join(concat!(".", env!("CARGO_PKG_NAME")))))
     }
 
+    #[cfg(test)]
+    pub fn new_for_test(dir: PathBuf) -> Self {
+        Self(dir)
+    }
+
     /// Other things that belong to the user and not to one version of the program are here as well.
     pub fn folder(&self) -> &Path {
         &self.0

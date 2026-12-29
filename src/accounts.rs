@@ -352,6 +352,14 @@ impl Accounts {
         let r = client().ok()?.get(p.at("user/balance")).header("authorization", cfg.key(&p.key_env).ok()?.bearer()).send().await.ok()?;
         left(&serde_json::from_str(&r.text().await.ok()?).ok()?)
     }
+
+    #[cfg(test)]
+    pub async fn balance_with_key(&self, key: &Key) -> Option<String> {
+        let cfg = self.config();
+        let p = cfg.named(DEEPSEEK).ok()?;
+        let r = client().ok()?.get(p.at("user/balance")).header("authorization", key.bearer()).send().await.ok()?;
+        left(&serde_json::from_str(&r.text().await.ok()?).ok()?)
+    }
 }
 
 #[cfg(windows)]

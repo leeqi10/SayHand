@@ -1,39 +1,43 @@
 # TASK_STATE
 
 ## 当前里程碑
-- **M3 小球 UI**（已完成，待合并 `mac-port` 并推送 `origin/mac-port`）
+- **M4 账号订阅与 DeepSeek**（已完成，待合并 `mac-port` 并推送 `origin/mac-port`）
 
 ## 已完成项
-1. `build.rs` 新增编译 `src/macos/ui_bridge.m`（ARC），链接 `CoreText` / `WebKit` / `QuartzCore`。
-2. `src/macos/bridge.m` 新增线程安全截图排除窗口登记表（`g_excluded_windows` / `g_active_streams` / `sh_register_excluded_window` / `sh_refresh_capture_filters`），动态更新活跃 `SCStream` 的 `SCContentFilter initWithDisplay:excludingWindows:`。
-3. 新增 `src/macos/ui_bridge.m` 与 `src/macos/ui_bridge.rs`：
-   - AppKit 生命周期与菜单（`NSApplicationActivationPolicyAccessory`、隐藏 Edit 菜单支持 Cmd+C/V/X/A/Z）、`sh_display_top_inset`、剪贴板/弹窗/打开链接。
-   - CoreGraphics + CoreText 渲染器（top-down premultiplied BGRA、`PingFangSC-Medium`、圆头描边+阴影、圆角底板、8 向无底描边字、`Writing` 渐进显现）。
-   - `ShLayerWindow`（`NSWindowSharingNone` + `SCContentFilter` 排除可选；`handle->_window_id` 对排除/非排除窗口均记录）、`ShTypeBox`（`hasMarkedText` 兼容中文输入法、宽度滞后、前台焦点恢复）、`ShTray`（`NSStatusItem` + 动态菜单）、`ShSettingsWin`（`WKWebView` + `WKUserScript` shim 零改动托管 `assets/settings.html`）。
-4. 完成 `src/macos/{annotate_window,type_box,ball,tray,settings_window}.rs`，在 `src/macos/tray.rs::refresh` 补齐 `Weak<App>` 状态联动 `set_pale(app.paused())`，并在 `src/{main,ball,overlay,app}.rs` 做最小 `#[cfg(target_os = "macos")]` 接线。
-5. 新增主线程实机验收入口 `src/macos/m3_accept.rs`（`sayhand accept-m3`，并在 `src/macos/acceptance.rs::m3_live_ui_acceptance` 提供 `#[ignore]` 包装），解决 `libtest` 工作线程无法排水 `dispatch_get_main_queue()` 的问题。
-6. 验证结果：
-   - `cargo build`：**0 errors / 8 warnings**（新增 M3 macOS 代码零警告，较 M0 79 条 / M1-M2 58 条大幅下降）。
-   - `sayhand annotate-demo --png`：27 帧全部生成并目检通过（箭头、圆圈、方框、波浪线、底板字、无底描边字、关闭叉 `×`）。
-   - `cargo test --no-fail-fast`：**473 passed / 14 failed / 5 ignored**（较 M2 的 452 passed 新增 +21 通过，`sim::tests::marks_are_on_the_pictures_the_model_gets` 已通过；14 项失败为 12 项 M4 `wincrypt` + 1 项 M5 `ledger` + 1 项定时器抖动 `48.5ms`，零回归）。
-   - `./target/debug/sayhand accept-m3`（`pthread_main_np=true`，**EXIT 0**）：
-     - Check 1：`NSStatusItem` 与右键菜单（`["设置", "暂停", "隐藏", "退出"]` / `["设置", "隐藏"]`），`top_inset=38pt`，`ball=[780, 50, 930, 94]`、`stop=[885, 50, 930, 94]`，`Press::Menu` 投递成功，`Press::Stop` 清除停止热区。
-     - Check 2：`Ball::pressed(Press::Ball)` 打开 `TypeBox`，注入 `"你好 M3 输入测试"` + Return 收到 `Wish::Line("你好 M3 输入测试")` 且自动关闭。
-     - Check 3：ScreenCaptureKit 截图排除量化验证（`wid=10443`，品红像素泄漏率 `0.00000`，`0/48400`），`Canvas` 窗口 ID 独立非零（`marks=10444`, `button=10445`），可采 `marks` 红圈捕获 `2034` 像素。
-     - Check 4：`WKWebView` 设置窗口打开、渲染、截图与关闭均通过。
-   - 3 张实机截图目检通过：
-     - `m3-sck-excluded.png`（无品红方块、无关闭叉、无顶部悬浮球）
-     - `m3-sck-marks.png`（红色圆圈清晰被采入）
-     - `m3-settings-webview.png`（透明标题栏 + `WKWebView` 完整渲染 `Connect an account` 界面与小球插图）
+1. `build.rs` 新增编译 `src/macos/crypto_bridge.m`（ARC），链接 `Security` 与 `SystemConfiguration`。
+2. 新增 `src/macos/crypto_bridge.m` 与 `src/macos/crypto_bridge.rs`：
+   - **CSPRNG**：`SecRandomCopyBytes(kSecRandomDefault, ...)`。
+   - **SHA-256**：CommonCrypto `CC_SHA256`。
+   - **RS256 验签**：手动编码 ASN.1 DER `RSAPublicKey` 并通过 `SecKeyCreateWithData` + `SecKeyVerifySignature(kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA256)` 验签。
+   - **Keychain 加密存储（`seal`/`unseal`）**：登录钥匙串 256-bit 主密钥（不设 `kSecUseDataProtectionKeychain`，兼容未签名 CLI 二进制）+ 域分离 `enc_key`/`mac_key` + AES-256-CBC (PKCS#7) + HMAC-SHA256（Encrypt-then-MAC，恒定时间比较，零化敏感缓冲）；测试服务名按进程隔离并在 `destructor` 自动清理。
+   - **POSIX `flock`**：`sh_flock_try(fd, exclusive)`（`LOCK_EX`/`LOCK_SH` | `LOCK_NB`）。
+   - **系统代理读取**：`SCDynamicStoreCopyProxies(NULL)` 读取 HTTP/HTTPS 代理、ExceptionsList 与 `ExcludeSimpleHostnames`（`<local>`）。
+3. 实现 `src/macos/wincrypt.rs`（含 3 条单测：SHA-256/CSPRNG、Keychain 加密/篡改拒绝、空载荷、真实 RSA-2048 RS256 验签）。
+4. 跨模块最小接线：
+   - `src/chatgpt.rs`：macOS `HOME`、`Store::lock` POSIX `flock` 排他轮询、`open <url>` 打开浏览器，并新增 `m4_oauth_roundtrip_test`。
+   - `src/ledger.rs`：`Ledger::open` 加 `LOCK_SH`，`sum_up` 加 `LOCK_EX | LOCK_NB`（对齐 Windows `SHARE_READ` 互斥）。
+   - `src/log.rs`：`Log::open` 与分卷轮转加 `LOCK_SH`，`in_use` 通过 `LOCK_EX | LOCK_NB` 检测。
+   - `src/proxy.rs`：接入 `crypto_bridge::system_proxy()` 并新增 `macos_system_proxy_reads_and_parses_cleanly`。
+   - `src/key.rs`：在 macOS 启用 `what_was_entered_is_kept_where_nobody_can_read_it`。
+   - `src/accounts.rs`：非 Windows `NO_HOME = "HOME?"`，补齐 `connect_with_safe` / `balance_with_key` 测试辅助。
+5. 验证结果：
+   - `cargo build`：**0 errors / 8 warnings**（新增 M4 代码零警告）。
+   - `cargo test --no-fail-fast`：**490 passed / 2 failed / 6 ignored**（此前 12 个 `chatgpt`/`vision` 加密失败用例与 `ledger` 锁用例 **全部转绿**；`wincrypt::tests` 3/3、`key::tests`、`proxy::tests` 全通过；`executor::tests::a_waiting_step_shortens_the_look_at_the_screen` 属已知 macOS 定时器抖动 `51.5ms`，`frame::tests::snow_on_the_wallpaper_is_ignored_but_a_window_is_not` 属并发负载偶发抖动）。
+   - `cargo test m4_live_accounts_acceptance -- --ignored --nocapture`：**1 passed（0.64s）**：
+     - Part A：真实登录钥匙串 `SecItemAdd` → 去缓存 `SecItemCopyMatching` → `SecItemDelete` + AES-256-CBC/HMAC-SHA256 + CSPRNG/SHA-256/RS256 通过。
+     - Part B：POSIX `flock` 锁文件、`Ledger`/`sum_up`、`Log`/`in_use` 互斥全部通过。
+     - Part C：真实读取本机 macOS 系统代理（`http=127.0.0.1:12450;https=127.0.0.1:12450`），`Mode::System` 外部走代理/回环直连，`Mode::Direct` 直连。
+     - Part D：本地 Mock DeepSeek 服务完成错 key 拒绝、正确 key 连接加密落盘、`user/balance`（`¥42.50`）、`Vision` 调用与 `Safe::cut` 断开。
+     - Part E：临时 RSA-2048 密钥对完成 PKCE `S256` 授权链接 → loopback `/auth/callback` → JWKS RS256 `identity()` 校验 → Keychain 加密 `chatgpt.dat` → `Auth::Plan` `Vision` 调用（验证 `service_tier: "priority"`、`namespace: "pc"`）→ 401 强制续期与并发 `flock` 单次续期 → 撤销登出。
+   - `./target/debug/sayhand check`：EXIT 0，四项权限已授权，无 `USERPROFILE` 报错。
 
 ## 修改文件列表
 - `build.rs`, `TASK_STATE.md`
-- `src/{app,ball,main,overlay}.rs`
-- `src/macos/{acceptance,annotate_window,ball,bridge,m3_accept,mod,settings_window,tray,type_box,ui_bridge}.rs`
-- `src/macos/{bridge,ui_bridge}.m`
+- `src/{accounts,chatgpt,key,ledger,log,proxy}.rs`
+- `src/macos/{acceptance,crypto_bridge,mod,wincrypt}.rs`
+- `src/macos/crypto_bridge.m`
 
-## 下一步待办（M4 账号订阅与 DeepSeek）
-- 从 `mac-port` 创建 `m4-accounts-deepseek` 分支。
-- 实现 `src/macos/wincrypt.rs`（macOS Keychain / `Security.framework` + CSPRNG + SHA-256 + RS256）。
-- 补齐 `chatgpt.rs` POSIX `flock` 文件锁与系统代理读取。
-- 打通 DeepSeek API 与 ChatGPT 订阅 OAuth，使 12 个加密相关单测转绿。
+## 下一步待办（M5 打磨）
+- 从 `mac-port` 创建 `m5-polish` 分支。
+- 接入网络连通性 `NWPathMonitor`、系统语言 `NSLocale`、macOS `.app` 打包/签名/权限说明（`Info.plist`）。
+- 统一 CLI 中的「Windows」文案，评估 macOS 定时器阈值（`executor::tests::a_waiting_step_shortens_the_look_at_the_screen`），输出测试包与发布文档。

@@ -187,6 +187,11 @@ pub fn tidy(dir: &Path, keep_days: u64, max_total: u64) {
 }
 
 #[cfg(test)]
+pub fn in_use_for_test(path: &Path) -> bool {
+    in_use(path)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

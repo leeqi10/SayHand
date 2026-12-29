@@ -251,6 +251,11 @@ impl Drop for Hold {
 }
 
 #[cfg(test)]
+pub fn sum_up_for_test(path: &Path, today: &str) -> Result<()> {
+    sum_up(path, today)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
