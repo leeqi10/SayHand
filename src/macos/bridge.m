@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <AVFoundation/AVFoundation.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <CoreFoundation/CoreFoundation.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -118,6 +119,30 @@ bool sh_request_listen_event(void) {
     return CGRequestListenEventAccess();
 }
 
+int32_t sh_microphone_auth_status(void) {
+    return (int32_t)[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+}
+
+bool sh_request_microphone_access(void) {
+    @autoreleasepool {
+        AVAuthorizationStatus st = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+        if (st == AVAuthorizationStatusAuthorized) {
+            return true;
+        }
+        if (st != AVAuthorizationStatusNotDetermined) {
+            return false;
+        }
+        __block BOOL granted = NO;
+        dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+        [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL ok) {
+            granted = ok;
+            dispatch_semaphore_signal(sem);
+        }];
+        dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 5LL * NSEC_PER_SEC));
+        return granted;
+    }
+}
+
 void sh_open_privacy_pane(const char *pane) {
     @autoreleasepool {
         if (!pane || pane[0] == '\0') {
@@ -203,20 +228,16 @@ bool sh_front_window(ShFrontWindow *out, char *title_buf, size_t title_cap) {
         if (out) {
             memset(out, 0, sizeof(*out));
         }
-        NSRunningApplication *app = [[NSWorkspace sharedWorkspace] frontmostApplication];
-        if (!app) {
-            return false;
-        }
-        pid_t pid = app.processIdentifier;
-        NSString *bundle_id = app.bundleIdentifier ?: @"";
-        bool is_spotlight = [bundle_id isEqualToString:@"com.apple.Spotlight"];
-        NSString *app_name = app.localizedName ?: @"";
 
         uint64_t wid = 0;
         bool has_bounds = false;
+        bool is_spotlight = false;
+        int32_t pid = 0;
         int32_t wx = 0, wy = 0, ww = 0, wh = 0;
-        NSString *win_title = nil;
+        NSString *chosen_title = nil;
 
+        // CGWindowListCopyWindowInfo is a direct WindowServer query in exact front-to-back
+        // z-order; unlike NSWorkspace.frontmostApplication it stays fresh without pumping NSRunLoop.
         CFArrayRef list = CGWindowListCopyWindowInfo(
             kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
             kCGNullWindowID
@@ -240,11 +261,11 @@ bool sh_front_window(ShFrontWindow *out, char *title_buf, size_t title_cap) {
                         }
                     }
                 }
-                if (has_bounds) {
+                if (has_bounds || layer != 0) {
                     continue;
                 }
-                NSNumber *owner_pid = info[(__bridge NSString *)kCGWindowOwnerPID];
-                if (!owner_pid || [owner_pid intValue] != (int)pid || layer != 0) {
+                NSNumber *alpha_num = info[(__bridge NSString *)kCGWindowAlpha];
+                if (alpha_num && [alpha_num doubleValue] <= 0.0) {
                     continue;
                 }
                 NSDictionary *bdict = info[(__bridge NSString *)kCGWindowBounds];
@@ -259,17 +280,36 @@ bool sh_front_window(ShFrontWindow *out, char *title_buf, size_t title_cap) {
                 if (num) {
                     wid = (uint64_t)[num unsignedLongLongValue];
                 }
+                NSNumber *owner_pid = info[(__bridge NSString *)kCGWindowOwnerPID];
+                if (owner_pid) {
+                    pid = (int32_t)[owner_pid intValue];
+                }
                 wx = (int32_t)llround(r.origin.x);
                 wy = (int32_t)llround(r.origin.y);
                 ww = (int32_t)llround(r.size.width);
                 wh = (int32_t)llround(r.size.height);
                 has_bounds = true;
                 NSString *name = info[(__bridge NSString *)kCGWindowName];
-                if (name && name.length > 0) {
-                    win_title = name;
+                chosen_title = (name && name.length > 0) ? name : (owner_name ?: @"");
+                if (owner_name && [owner_name isEqualToString:@"Spotlight"]) {
+                    is_spotlight = true;
                 }
             }
             CFRelease(list);
+        }
+
+        if (!has_bounds) {
+            NSRunningApplication *app = [[NSWorkspace sharedWorkspace] frontmostApplication];
+            if (!app) {
+                return false;
+            }
+            pid = (int32_t)app.processIdentifier;
+            wid = pid > 0 ? (((uint64_t)(uint32_t)pid) << 32) : 0;
+            NSString *bundle_id = app.bundleIdentifier ?: @"";
+            if ([bundle_id isEqualToString:@"com.apple.Spotlight"]) {
+                is_spotlight = true;
+            }
+            chosen_title = app.localizedName ?: @"";
         }
 
         if (wid == 0 && pid > 0) {
@@ -283,11 +323,81 @@ bool sh_front_window(ShFrontWindow *out, char *title_buf, size_t title_cap) {
             out->h = wh;
             out->has_bounds = has_bounds;
             out->is_spotlight = is_spotlight;
-            out->pid = (int32_t)pid;
+            out->pid = pid;
         }
-        NSString *chosen = (win_title && win_title.length > 0) ? win_title : app_name;
-        copy_nsstring(chosen, title_buf, title_cap);
+        copy_nsstring(chosen_title, title_buf, title_cap);
         return true;
+    }
+}
+
+bool sh_is_app_frontmost(const char *app_path_or_name) {
+    @autoreleasepool {
+        if (!app_path_or_name || app_path_or_name[0] == '\0') {
+            return false;
+        }
+        NSString *q = [NSString stringWithUTF8String:app_path_or_name];
+        if (!q || q.length == 0) {
+            return false;
+        }
+        NSString *qname = strip_app_suffix(q.lastPathComponent);
+
+        int32_t top_pid = 0;
+        NSString *top_owner = nil;
+        CFArrayRef list = CGWindowListCopyWindowInfo(
+            kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+            kCGNullWindowID
+        );
+        if (list) {
+            CFIndex n = CFArrayGetCount(list);
+            for (CFIndex i = 0; i < n; i++) {
+                NSDictionary *info = (__bridge NSDictionary *)CFArrayGetValueAtIndex(list, i);
+                if (!info) {
+                    continue;
+                }
+                NSNumber *layer_num = info[(__bridge NSString *)kCGWindowLayer];
+                if (!layer_num || [layer_num intValue] != 0) {
+                    continue;
+                }
+                NSNumber *alpha_num = info[(__bridge NSString *)kCGWindowAlpha];
+                if (alpha_num && [alpha_num doubleValue] <= 0.0) {
+                    continue;
+                }
+                NSDictionary *bdict = info[(__bridge NSString *)kCGWindowBounds];
+                CGRect r = CGRectZero;
+                if (!bdict || !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bdict, &r)) {
+                    continue;
+                }
+                if (r.size.width <= 1.0 || r.size.height <= 1.0) {
+                    continue;
+                }
+                NSNumber *owner_pid = info[(__bridge NSString *)kCGWindowOwnerPID];
+                if (owner_pid) {
+                    top_pid = (int32_t)[owner_pid intValue];
+                }
+                top_owner = info[(__bridge NSString *)kCGWindowOwnerName];
+                break;
+            }
+            CFRelease(list);
+        }
+
+        if (top_owner && qname) {
+            NSString *owner_stripped = strip_app_suffix(top_owner);
+            if (owner_stripped && [owner_stripped caseInsensitiveCompare:qname] == NSOrderedSame) {
+                return true;
+            }
+        }
+        NSRunningApplication *app = (top_pid > 0)
+            ? [NSRunningApplication runningApplicationWithProcessIdentifier:(pid_t)top_pid]
+            : [[NSWorkspace sharedWorkspace] frontmostApplication];
+        if (!app) {
+            return false;
+        }
+        NSString *bpath = app.bundleURL ? app.bundleURL.path : nil;
+        if (bpath && [bpath caseInsensitiveCompare:q] == NSOrderedSame) {
+            return true;
+        }
+        NSString *loc = app.localizedName ? strip_app_suffix(app.localizedName) : nil;
+        return loc && qname && [loc caseInsensitiveCompare:qname] == NSOrderedSame;
     }
 }
 

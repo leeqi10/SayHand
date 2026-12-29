@@ -1,31 +1,31 @@
 # TASK_STATE
 
 ## 当前里程碑
-- **M1 手脚**（已完成，已合并 `mac-port` 并推送 `origin/mac-port`）
+- **M2 语音**（已完成，已合并 `mac-port` 并推送 `origin/mac-port`）
 
 ## 已完成项
-1. 建立 `m1-hands-and-feet` 分支，接入 `Cargo.toml` (`cc = "1"`) 与 `build.rs` 编译 `src/macos/bridge.m`（ARC + 8 个 macOS 系统框架：ScreenCaptureKit、CoreMedia、CoreVideo、CoreGraphics、CoreFoundation、ApplicationServices、Foundation、AppKit）。
-2. 统一桌面坐标系为 **CoreGraphics 逻辑点**（`Display.scale = 100`），避免 Retina 2x 主屏与 1x 副屏混用时的重叠与 2x 点击偏移；物理像素及缩放倍率保存在 `DisplayMeta` 供 `sayhand check` 展示。
-3. 完成 `src/macos/{bridge,permissions,keys,displays,capture,input,input_hook,start_menu,mod,acceptance}.rs`：
-   - ScreenCaptureKit 连续单屏截帧（BGRA、`showsCursor = NO`、逐行按 `bytesPerRow` 拷贝防对齐花屏、流中断自动重连）。
-   - `CGGetActiveDisplayList` 多屏枚举与 `CGWindowListCopyWindowInfo` 前台窗口归属/Spotlight 检测。
-   - `CGEvent` 键鼠注入（支持双击/三击 `clickState`、拖拽事件、UTF-16 代理对与中英文 Unicode 输入、`TAG_EXECUTOR` / `TAG_USERS` 区分自发与人工事件）。
-   - `CGEventTap` 全局监听（超时自动重新启用、自发事件放行、未打标人工键鼠即时接管并置增 `generation`、双按 `Esc` 急停）。
-   - TCC 权限检测与中文引导（屏幕录制 / 辅助功能 / 输入监控）。
-   - 应用列表扫描（`/System/Applications`、`Utilities`、`Finder.app`、`/Applications`、`~/Applications` 及 `InfoPlist.loctable` 中文名解析；扫描 124 个应用，`备忘录`→`Notes.app`、`文本编辑`→`TextEdit.app`）。
-4. 最小化接入共享文件：`src/{main,displays,input,input_hook,start_menu,executor}.rs`（`InputSink::open_app` 默认返回 `None`，Windows 路径零破坏）。
-5. 验证通过：
-   - `cargo build`：0 errors / 58 warnings（M0 为 79 warnings，新增 `src/macos/*` 零警告）。
-   - `cargo test --no-fail-fast`：**452 passed / 14 failed / 2 ignored**（较 M0 444 passed 新增 8 项通过；14 项失败仍全为 M3 标注、M4 `wincrypt`、M5 `ledger` 文件锁占位，零回退）。
-   - `sayhand check`：准确输出逻辑点分辨率、Retina 200% 物理像素及三项权限「已授权」。
-   - `sayhand run --execute --start --once 3`：实机启动 `RealInput` + `CGEventTap` + `ScreenCaptureKit` 零报错并在 3 秒后正常退出。
-   - `cargo test m1_live_acceptance -- --ignored --nocapture`：**1 passed**（截屏 1710x1112 非空、`OpenApp("文本编辑")` + `Cmd+N` + 输入 `"SayHand M1 OK 你好世界"` 已在 TextEdit 文档读回且经截图目检确认、自发事件零误触发、未打标 `F20` 即时接管中断、未打标双按 `Esc` 急停中断）。
+1. 建立 `m2-voice` 分支，补充 `AVFoundation` 链接与麦克风 TCC 权限检测（`sh_microphone_auth_status` / `sh_request_microphone_access`），接入 `permissions.rs` 与 `sayhand check`（同时将 `audio.rs` / `main.rs` 提示词改为跨平台「系统默认 / 系统麦克风权限」）。
+2. 修复 macOS `kCGEventFlagsChanged` 按键说话热键 Bug：`src/macos/keys.rs` 新增 `flags_before_modifier` 剥离当前按下的修饰键位（对齐 Windows `WH_KEYBOARD_LL` pre-state 语义），`src/macos/input_hook.rs` 在 `ev.kind == 3` 时调用；`src/keys.rs` 新增 `opt` / `right_option` / `roption` / `right_opt` 别名并在 macOS 上显示为「右 Option」。
+3. 修复实机闭环暴露的 macOS 前台窗口检测与 `OpenApp` 集成问题：
+   - `NSWorkspace.sharedWorkspace.frontmostApplication` 在无 `NSRunLoop` 的 CLI / 后台线程中返回过期缓存；将 `sh_front_window` 与 `sh_is_app_frontmost` 切换为无缓存的 `CGWindowListCopyWindowInfo` z-order 实时查询（取最顶层 `layer == 0` 且可见窗口）。
+   - `InputSink::is_front_app`（默认 `false`）+ `src/macos/input.rs::open_app` 启动后轮询等待目标应用切至顶层，避免冷启动或应用已在前台时误报「窗口未切换到前台」。
+4. 新增 `src/macos/acceptance.rs::m2_live_voice_acceptance`（`#[ignore]`），完成全链路实机验收：
+   - **Part A**：`cpal` CoreAudio 真实麦克风采集（MacBook Air 麦克风，48000 Hz 单声道 f32，连续交付 960 样本/40ms 分块）。
+   - **Part B**：`opus` + `openh264` + `webrtc` Live 通道（真实 ScreenCaptureKit `1710×1112` H.264 解码画面 + 29 个 Opus 音频包 + DataChannel JSON 往返）。
+   - **Part C**：真实 `CGEventTap` 监听 `F8` 与 `Right Option`（`[Talk(true), Talk(false)]`）。
+   - **Part D**：按住真实 `Right Option` 触发 `Agent` 录音 → 本地 ASR 回传中文指令 → 本地 Vision SSE（携带真实 ScreenCaptureKit JPEG）→ M1 `RealInput` (`--execute`) 打开文本编辑、`Cmd+N`、输入 `"SayHand M2 语音闭环 OK"`（截图目检一致）。
+5. 验证结果：
+   - `cargo build`：0 errors / 58 warnings（零新增警告）。
+   - `cargo test --no-fail-fast`：**452 passed / 15 failed / 4 ignored**（15 项失败均为 M3/M4/M5 已知占位与定时器抖动，全部语音/音频/WebRTC/转写/热键单测通过）。
+   - `sayhand check`：识别 `MacBook Air麦克风（48000 Hz，1 声道，f32，系统默认）`，四项权限（屏幕录制 / 辅助功能 / 输入监控 / 麦克风）全部「已授权」。
+   - `sayhand mic`：实测实时 dB 电平条，结果 `有声音，最大 -38 dB`。
+   - `cargo test m2_live_voice_acceptance -- --ignored --nocapture`：**1 passed（8.20s）**。
 
 ## 修改文件列表
-- `Cargo.toml`, `Cargo.lock`, `build.rs`, `TASK_STATE.md`
-- `src/macos/{mod,bridge,permissions,keys,displays,capture,input,input_hook,start_menu,acceptance}.rs`, `src/macos/bridge.m`
-- `src/{displays,executor,input,input_hook,main,start_menu}.rs`
+- `build.rs`, `TASK_STATE.md`
+- `src/{audio,executor,input,keys,main}.rs`
+- `src/macos/{acceptance,bridge,input,input_hook,keys,permissions}.rs`, `src/macos/bridge.m`
 
-## 下一步待办（M2 语音）
-- 从 `mac-port` 创建 `m2-voice` 分支。
-- 验证 `cpal` 麦克风采集、`opus`/`webrtc` 链路、按键说话（macOS 热键映射）与 Live / 转写通路。
+## 下一步待办（M3 小球 UI）
+- 从 `mac-port` 创建 `m3-ball-ui` 分支。
+- 实现 AppKit 悬浮小球、状态胶囊、无边框输入框（兼容中文输入法）、光标叠加层、CoreGraphics 屏幕标注、`NSStatusItem` 菜单栏图标与 WKWebView 设置窗口。

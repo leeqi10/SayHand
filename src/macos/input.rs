@@ -180,6 +180,17 @@ impl MacInput {
         }
     }
 
+    pub fn is_front_app(&self, name: &str) -> bool {
+        let target = start_menu::resolve_app(name)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| name.trim().to_string());
+        if let Ok(c) = std::ffi::CString::new(target) {
+            unsafe { bridge::sh_is_app_frontmost(c.as_ptr()) }
+        } else {
+            false
+        }
+    }
+
     pub fn open_app(&mut self, name: &str) -> Option<bool> {
         let target = start_menu::resolve_app(name)
             .map(|p| p.to_string_lossy().into_owned())
@@ -188,6 +199,15 @@ impl MacInput {
             return Some(false);
         }
         let ok = Command::new("open").arg("-a").arg(&target).status().is_ok_and(|s| s.success());
+        if ok && let Ok(c) = std::ffi::CString::new(target) {
+            let t0 = Instant::now();
+            while t0.elapsed() < Duration::from_secs(3) {
+                if unsafe { bridge::sh_is_app_frontmost(c.as_ptr()) } {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(30));
+            }
+        }
         Some(ok)
     }
 }

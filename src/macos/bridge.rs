@@ -54,10 +54,13 @@ unsafe extern "C" {
     pub fn sh_is_accessibility_trusted(prompt: bool) -> bool;
     pub fn sh_preflight_listen_event() -> bool;
     pub fn sh_request_listen_event() -> bool;
+    pub fn sh_microphone_auth_status() -> i32;
+    pub fn sh_request_microphone_access() -> bool;
     pub fn sh_open_privacy_pane(pane: *const c_char);
 
     pub fn sh_list_displays(out: *mut ShDisplayInfo, cap: usize) -> usize;
     pub fn sh_front_window(out: *mut ShFrontWindow, title_buf: *mut c_char, title_cap: usize) -> bool;
+    pub fn sh_is_app_frontmost(app_path_or_name: *const c_char) -> bool;
     pub fn sh_app_localized_names(
         app_path: *const c_char,
         zh_buf: *mut c_char,
