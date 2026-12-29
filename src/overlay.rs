@@ -90,6 +90,11 @@ impl StopButton {
     pub fn at(&self, x: i32, y: i32) -> Option<Press> {
         self.0.lock().unwrap().iter().find(|(_, [x0, y0, x1, y1])| (*x0..*x1).contains(&x) && (*y0..*y1).contains(&y)).map(|b| b.0)
     }
+
+    #[cfg(any(test, target_os = "macos"))]
+    pub fn snapshot(&self) -> Vec<(Press, [i32; 4])> {
+        self.0.lock().unwrap().clone()
+    }
 }
 
 /// For the pretend desktop.

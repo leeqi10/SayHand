@@ -752,3 +752,14 @@ fn m2_live_voice_acceptance() {
         println!("[M2] ALL LIVE VOICE ACCEPTANCE CHECKS PASSED");
     });
 }
+
+#[test]
+#[ignore = "real-machine M3 acceptance: runs `sayhand accept-m3` on macOS thread 0 (AppKit main thread)"]
+fn m3_live_ui_acceptance() {
+    let status = Command::new("cargo")
+        .args(["run", "--quiet", "--", "accept-m3"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .status()
+        .expect("spawn `cargo run -- accept-m3`");
+    assert!(status.success(), "sayhand accept-m3 failed with status: {status}");
+}

@@ -227,7 +227,7 @@ impl Sheet {
         Ok(Self { ptr, shown: false })
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, target_os = "macos"))]
     fn window_id(&self) -> u32 {
         unsafe { ui_bridge::sh_layer_window_id(self.ptr) }
     }
@@ -279,7 +279,7 @@ impl Canvas {
         Ok(Self { d2: D2::new()?, marks, button })
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, target_os = "macos"))]
     pub fn window_ids(&self) -> (u32, u32) {
         (self.marks.window_id(), self.button.window_id())
     }

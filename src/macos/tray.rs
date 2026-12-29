@@ -134,7 +134,7 @@ pub fn serve(app: Arc<App>) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(any(test, target_os = "macos"))]
 pub fn menu_labels_for_test(app: &App, is_ball: bool) -> Vec<&'static str> {
     entries(app, is_ball).into_iter().map(|(_, label, _, _)| label).collect()
 }

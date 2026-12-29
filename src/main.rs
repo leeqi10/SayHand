@@ -605,6 +605,10 @@ async fn run(mut cfg: config::Config, prompts: prompts::Prompts, mut args: Args,
 /// Without arguments the program has its interface, with them it is a command for the terminal.
 fn main() -> Result<()> {
     let args = Args { rest: std::env::args().skip(1).collect() };
+    #[cfg(target_os = "macos")]
+    if args.rest.first().is_some_and(|a| a == "accept-m3") {
+        return macos::m3_accept::run();
+    }
     #[cfg(windows)]
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let guide = args.rest == ["guide"];

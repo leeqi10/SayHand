@@ -680,9 +680,9 @@ void sh_layer_window_show(void *ptr, const uint8_t *bgra, uint32_t w, uint32_t h
             if (!atomic_load(&handle->_visible)) {
                 [handle->_panel orderFrontRegardless];
                 atomic_store(&handle->_visible, true);
+                uint32_t wid = (uint32_t)handle->_panel.windowNumber;
+                atomic_store(&handle->_window_id, wid);
                 if (handle->_excluded) {
-                    uint32_t wid = (uint32_t)handle->_panel.windowNumber;
-                    atomic_store(&handle->_window_id, wid);
                     sh_register_excluded_window(wid, true);
                 }
             }
