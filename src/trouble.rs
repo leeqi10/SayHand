@@ -112,6 +112,7 @@ impl Trouble {
 }
 
 /// Whether Windows has a connection to anywhere.
+#[cfg(windows)]
 fn online() -> bool {
     #[link(name = "wininet")]
     unsafe extern "system" {
@@ -119,6 +120,12 @@ fn online() -> bool {
     }
     // tests must not depend on where they run
     cfg!(test) || unsafe { InternetGetConnectedState(&mut 0, 0) } != 0
+}
+
+#[cfg(not(windows))]
+fn online() -> bool {
+    // M5: check reachability via macOS NWPathMonitor / SCNetworkReachability.
+    true
 }
 
 #[cfg(test)]

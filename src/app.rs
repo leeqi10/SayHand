@@ -12,15 +12,20 @@ use crate::prompts::{Home, read_text};
 use crate::trouble::{Cure, Trouble};
 use crate::ui::{Face, Front, t};
 use crate::{Args, settings_window, tray, ui};
-use anyhow::{Context, Result};
+#[cfg(windows)]
+use anyhow::Context;
+use anyhow::Result;
 use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+#[cfg(windows)]
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+#[cfg(windows)]
 use windows::Win32::System::Threading::CreateMutexW;
+#[cfg(windows)]
 use windows::core::w;
 
 /// So long the work gets to let go of everything.
@@ -390,12 +395,15 @@ async fn engine(app: Arc<App>, mut orders: UnboundedReceiver<Order>) {
 /// The whole program, until the user leaves it. `guide`: with the first steps, even if they have been done before.
 pub fn start(guide: bool) -> Result<()> {
     // the handle is never closed, so the name is taken as long as we are there
-    let only = unsafe { CreateMutexW(None, false, w!("Local\\SayHand")) }.context("CreateMutexW");
-    if only.is_ok() && unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        if let Some(h) = tray::other() {
-            tray::wake(h);
+    #[cfg(windows)]
+    {
+        let only = unsafe { CreateMutexW(None, false, w!("Local\\SayHand")) }.context("CreateMutexW");
+        if only.is_ok() && unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+            if let Some(h) = tray::other() {
+                tray::wake(h);
+            }
+            return Ok(());
         }
-        return Ok(());
     }
     let home = Home::of_the_program()?;
     home.prepare()?;

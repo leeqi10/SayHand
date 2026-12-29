@@ -2,11 +2,17 @@
 //! Only one display is captured and shown to the model at a time; it follows the window in front unless the model chose one itself.
 use std::sync::{Arc, Mutex, RwLock};
 use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(windows)]
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+#[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
+#[cfg(windows)]
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, GetWindowRect, IsIconic};
+#[cfg(windows)]
 use windows::core::BOOL;
 
 /// One display, in physical pixels of the virtual desktop. The primary one starts at (0, 0); others may start at negative values.
@@ -35,6 +41,7 @@ pub fn sorted(mut v: Vec<Display>) -> Vec<Display> {
     v
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, out: LPARAM) -> BOOL {
     let out = unsafe { &mut *(out.0 as *mut Vec<Display>) };
     let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -54,13 +61,21 @@ unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, out: LPARAM) -
     true.into()
 }
 
+#[cfg(windows)]
 pub fn list() -> Vec<Display> {
     let mut v: Vec<Display> = vec![];
     let _ = unsafe { EnumDisplayMonitors(None, None, Some(each), LPARAM(&raw mut v as isize)) };
     sorted(v)
 }
 
+#[cfg(not(windows))]
+pub fn list() -> Vec<Display> {
+    // M1: enumerate displays via CoreGraphics (CGGetActiveDisplayList).
+    vec![]
+}
+
 /// Windows that belong to no display in particular: the desktop itself and the taskbars.
+#[cfg(windows)]
 fn spans_all(class: &str) -> bool {
     matches!(class, "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
 }
@@ -72,6 +87,7 @@ pub fn holding(displays: &[Display], r: (i32, i32, i32, i32)) -> Option<usize> {
 }
 
 /// The window in front and the display it is on, if it is on one.
+#[cfg(windows)]
 pub fn front(displays: &[Display]) -> (u64, Option<usize>) {
     unsafe {
         let h = GetForegroundWindow();
@@ -83,6 +99,11 @@ pub fn front(displays: &[Display]) -> (u64, Option<usize>) {
         }
         (h.0 as u64, holding(displays, (r.left, r.top, r.right, r.bottom)))
     }
+}
+
+#[cfg(not(windows))]
+pub fn front(_displays: &[Display]) -> (u64, Option<usize>) {
+    (0, None)
 }
 
 pub fn name_zh(displays: &[Display], i: usize) -> String {
@@ -262,6 +283,7 @@ mod tests {
         assert_eq!(v.follow(7, Some(1)), Some(1), "plugged in again, with the same window on it");
     }
 
+    #[cfg(windows)]
     #[test]
     fn real_displays_can_be_listed() {
         let all = list();

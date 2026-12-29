@@ -1,17 +1,20 @@
 // a program with windows: no console flashes up when it is started from the desktop
-#![cfg_attr(not(test), windows_subsystem = "windows")]
+#![cfg_attr(all(not(test), windows), windows_subsystem = "windows")]
 
 mod accounts;
 mod action;
 mod agent;
 mod annotate;
 mod annotate_demo;
+#[cfg_attr(not(windows), path = "macos/annotate_window.rs")]
 mod annotate_window;
 mod app;
 mod audio;
 mod auth;
+#[cfg_attr(not(windows), path = "macos/ball.rs")]
 mod ball;
 mod bench;
+#[cfg_attr(not(windows), path = "macos/capture.rs")]
 mod capture;
 mod chatgpt;
 mod chord;
@@ -39,17 +42,21 @@ mod pointer_lease;
 mod prompts;
 mod proxy;
 mod replay;
+#[cfg_attr(not(windows), path = "macos/settings_window.rs")]
 mod settings_window;
 mod sim;
 mod start_menu;
 mod track;
 mod transcriber;
+#[cfg_attr(not(windows), path = "macos/tray.rs")]
 mod tray;
 mod trouble;
+#[cfg_attr(not(windows), path = "macos/type_box.rs")]
 mod type_box;
 mod ui;
 mod vision;
 mod voice;
+#[cfg_attr(not(windows), path = "macos/wincrypt.rs")]
 mod wincrypt;
 mod write_along;
 
@@ -60,8 +67,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
+#[cfg(windows)]
 use windows::Win32::Storage::FileSystem::{FILE_TYPE_DISK, FILE_TYPE_PIPE, GetFileType};
+#[cfg(windows)]
 use windows::Win32::System::Console::*;
+#[cfg(windows)]
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 
 const HELP: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"), " — 语音控制 Windows 桌面
@@ -126,6 +136,7 @@ impl Args {
 }
 
 /// Write into the terminal the command was typed in, unless the output goes somewhere else.
+#[cfg(windows)]
 fn use_terminal() {
     unsafe {
         let elsewhere = GetStdHandle(STD_OUTPUT_HANDLE).is_ok_and(|h| !h.is_invalid() && matches!(GetFileType(h), FILE_TYPE_DISK | FILE_TYPE_PIPE));
@@ -135,7 +146,11 @@ fn use_terminal() {
     }
 }
 
+#[cfg(not(windows))]
+fn use_terminal() {}
+
 /// Selecting text in the console would freeze our output, and with it the whole program.
+#[cfg(windows)]
 fn disable_quick_edit() {
     unsafe {
         if let Ok(h) = GetStdHandle(STD_INPUT_HANDLE) {
@@ -146,6 +161,9 @@ fn disable_quick_edit() {
         }
     }
 }
+
+#[cfg(not(windows))]
+fn disable_quick_edit() {}
 
 /// "9000" or "9000:600,750": when the pretend user clicks, and where.
 fn touch_at(s: &str) -> Result<(Duration, Option<(i32, i32)>)> {
@@ -543,6 +561,7 @@ async fn run(mut cfg: config::Config, prompts: prompts::Prompts, mut args: Args,
 /// Without arguments the program has its interface, with them it is a command for the terminal.
 fn main() -> Result<()> {
     let args = Args { rest: std::env::args().skip(1).collect() };
+    #[cfg(windows)]
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let guide = args.rest == ["guide"];
     if guide || args.rest.is_empty() {

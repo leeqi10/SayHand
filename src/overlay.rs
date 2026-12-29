@@ -1,16 +1,27 @@
 //! The assistant's own mouse pointer: a small window that clicks pass through, that never takes the focus,
 //! and that is left out of screen captures so neither the model nor our own comparisons see it. It is there only while there is something
 //! to do, and goes to the top of the screen when that is over. There a bar says what is going on, with a button that stops it.
+#[cfg(windows)]
 use crate::annotate_window::Pill;
-use anyhow::{Context, Result};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+#[cfg(windows)]
+use anyhow::Context;
+use anyhow::Result;
+#[cfg(windows)]
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows::Win32::Foundation::*;
+#[cfg(windows)]
 use windows::Win32::Graphics::Gdi::*;
+#[cfg(windows)]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+#[cfg(windows)]
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::*;
+#[cfg(windows)]
 use windows::core::w;
 
 pub trait Pointer: Send + Sync {
@@ -256,10 +267,12 @@ fn draw(size: f32, ripple: Option<f32>) -> Vec<u8> {
     out
 }
 
+#[cfg(windows)]
 extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe { DefWindowProcW(h, m, w, l) }
 }
 
+#[cfg(windows)]
 struct Window {
     hwnd: HWND,
     dc: HDC,
@@ -275,6 +288,7 @@ struct Window {
     at: (i32, i32),
 }
 
+#[cfg(windows)]
 impl Window {
     fn new(base: u32, scale: f32) -> Result<Self> {
         unsafe {
@@ -331,6 +345,7 @@ impl Window {
     }
 }
 
+#[cfg(windows)]
 impl Drop for Window {
     fn drop(&mut self) {
         unsafe {
@@ -342,17 +357,29 @@ impl Drop for Window {
 }
 
 /// The display with this point on it.
+#[cfg(windows)]
 pub fn display(at: (i32, i32)) -> [i32; 4] {
     let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     let _ = unsafe { GetMonitorInfoW(MonitorFromPoint(POINT { x: at.0, y: at.1 }, MONITOR_DEFAULTTONEAREST), &mut i) };
     [i.rcMonitor.left, i.rcMonitor.top, i.rcMonitor.right, i.rcMonitor.bottom]
 }
 
+#[cfg(not(windows))]
+pub fn display(_at: (i32, i32)) -> [i32; 4] {
+    [0, 0, 1920, 1080]
+}
+
 /// The scaling of the display with this point on it.
+#[cfg(windows)]
 pub fn scaling(at: (i32, i32)) -> f32 {
     let (mut x, mut y) = (96, 96);
     let _ = unsafe { GetDpiForMonitor(MonitorFromPoint(POINT { x: at.0, y: at.1 }, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut x, &mut y) };
     x as f32 / 96.0
+}
+
+#[cfg(not(windows))]
+pub fn scaling(_at: (i32, i32)) -> f32 {
+    1.0
 }
 
 /// On its way out: since when, from where, and to where.
@@ -371,6 +398,7 @@ impl Leaving {
     }
 }
 
+#[cfg(windows)]
 fn serve(mut w: Window, mut pill: Option<Pill>, stop: StopButton, rest: Duration, rx: Receiver<Cmd>) {
     let (mut shown, mut busy, mut ripple, mut leaving, mut stays) = (false, Instant::now(), None::<Instant>, None::<Leaving>, false);
     let (mut bar, mut drawn) = (None::<Bar>, Instant::now());
@@ -453,6 +481,7 @@ fn serve(mut w: Window, mut pill: Option<Pill>, stop: StopButton, rest: Duration
 impl Overlay {
     /// The window lives on its own thread until this value is dropped.
     /// `size`: of the pointer in pixels at 100 % scaling. `rest`: so long after the last thing it did it goes by itself, unless a task is going on.
+    #[cfg(windows)]
     pub fn start(stop: StopButton, size: u32, rest: Duration) -> Result<Self> {
         let ((tx, rx), (up_tx, up)) = (channel(), channel());
         std::thread::spawn(move || match Window::new(size, scaling((0, 0))) {
@@ -465,16 +494,22 @@ impl Overlay {
         up.recv().context("光标窗口线程退出")??;
         Ok(Self(tx))
     }
+
+    #[cfg(not(windows))]
+    pub fn start(_stop: StopButton, _size: u32, _rest: Duration) -> Result<Self> {
+        anyhow::bail!("macOS 光标叠加层尚未实现（计划于 M3）")
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::System::StationsAndDesktops::*;
 
     /// Runs on a desktop of its own, which is never shown, so nothing appears on the user's screen.
+    #[cfg(windows)]
     #[test]
     fn window_floats_without_getting_in_the_way() {
+        use windows::Win32::System::StationsAndDesktops::*;
         std::thread::spawn(|| unsafe {
             let d = CreateDesktopW(w!("sayhand-test"), None, None, DESKTOP_CONTROL_FLAGS(0), GENERIC_ALL.0, None).unwrap();
             SetThreadDesktop(d).unwrap();

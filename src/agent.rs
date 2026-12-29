@@ -1046,7 +1046,10 @@ impl Agent {
         let ctrl_c = tokio::signal::ctrl_c();
         tokio::pin!(ctrl_c);
         // Windows allows a few seconds for this, enough to let go of everything and book the costs
+        #[cfg(windows)]
         let mut closing = tokio::signal::windows::ctrl_close().ok();
+        #[cfg(not(windows))]
+        let mut closing = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
         loop {
             tokio::select! {
                 Some(ev) = rx.recv() => {
@@ -3411,6 +3414,7 @@ impl Agent {
             self.ink.post(Cmd::Put { id: QUESTION.into(), shape, text, more: false, look, stay: Stay::Keep, answer: true, with: None, place });
         }
         if self.opts.execute {
+            #[cfg(windows)]
             let _ = unsafe { windows::Win32::System::Diagnostics::Debug::MessageBeep(windows::Win32::UI::WindowsAndMessaging::MB_ICONASTERISK) };
         }
     }
