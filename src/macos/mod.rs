@@ -10,3 +10,6 @@ pub mod input_hook;
 pub mod keys;
 pub mod permissions;
 pub mod start_menu;
+
+#[cfg(test)]
+mod acceptance;
