@@ -2,9 +2,11 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <CommonCrypto/CommonHMAC.h>
 #import <Foundation/Foundation.h>
+#import <Network/Network.h>
 #import <Security/Security.h>
 #import <SystemConfiguration/SystemConfiguration.h>
 #import <errno.h>
+#import <stdatomic.h>
 #import <stdbool.h>
 #import <stdint.h>
 #import <stdlib.h>
@@ -735,5 +737,48 @@ bool sh_system_proxy_copy(char *server_buf, size_t server_cap, char *bypass_buf,
         sh_copy_cstr([server UTF8String], server_buf, server_cap);
         sh_copy_cstr([bypassStr UTF8String], bypass_buf, bypass_cap);
         return true;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Network reachability (NWPathMonitor) & System Locale (NSLocale)
+// ---------------------------------------------------------------------------
+
+static atomic_int g_net_online = 1;
+static nw_path_monitor_t g_path_monitor = nil;
+static dispatch_semaphore_t g_net_ready_sem = nil;
+static atomic_bool g_net_signaled = false;
+
+bool sh_network_online(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        g_net_ready_sem = dispatch_semaphore_create(0);
+        dispatch_queue_t q = dispatch_queue_create("com.sayhand.net-monitor", DISPATCH_QUEUE_SERIAL);
+        nw_path_monitor_t mon = nw_path_monitor_create();
+        nw_path_monitor_set_update_handler(mon, ^(nw_path_t path) {
+            int online = (nw_path_get_status(path) == nw_path_status_satisfied) ? 1 : 0;
+            atomic_store(&g_net_online, online);
+            if (!atomic_exchange(&g_net_signaled, true)) {
+                dispatch_semaphore_signal(g_net_ready_sem);
+            }
+        });
+        nw_path_monitor_set_queue(mon, q);
+        nw_path_monitor_start(mon);
+        g_path_monitor = mon;
+    });
+    if (!atomic_load(&g_net_signaled) && g_net_ready_sem) {
+        dispatch_semaphore_wait(g_net_ready_sem, dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC));
+    }
+    return atomic_load(&g_net_online) != 0;
+}
+
+bool sh_locale_is_chinese(void) {
+    @autoreleasepool {
+        NSString *first = [NSLocale preferredLanguages].firstObject;
+        if (first && first.length > 0) {
+            return [[first lowercaseString] hasPrefix:@"zh"];
+        }
+        NSString *code = [[NSLocale currentLocale] languageCode];
+        return code && [[code lowercaseString] isEqualToString:@"zh"];
     }
 }

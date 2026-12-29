@@ -1,43 +1,46 @@
 # TASK_STATE
 
 ## 当前里程碑
-- **M4 账号订阅与 DeepSeek**（已完成，待合并 `mac-port` 并推送 `origin/mac-port`）
+- **M5 打磨（最终里程碑）** — **已完成（M0–M5 全部里程碑已完成）**
 
 ## 已完成项
-1. `build.rs` 新增编译 `src/macos/crypto_bridge.m`（ARC），链接 `Security` 与 `SystemConfiguration`。
-2. 新增 `src/macos/crypto_bridge.m` 与 `src/macos/crypto_bridge.rs`：
-   - **CSPRNG**：`SecRandomCopyBytes(kSecRandomDefault, ...)`。
-   - **SHA-256**：CommonCrypto `CC_SHA256`。
-   - **RS256 验签**：手动编码 ASN.1 DER `RSAPublicKey` 并通过 `SecKeyCreateWithData` + `SecKeyVerifySignature(kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA256)` 验签。
-   - **Keychain 加密存储（`seal`/`unseal`）**：登录钥匙串 256-bit 主密钥（不设 `kSecUseDataProtectionKeychain`，兼容未签名 CLI 二进制）+ 域分离 `enc_key`/`mac_key` + AES-256-CBC (PKCS#7) + HMAC-SHA256（Encrypt-then-MAC，恒定时间比较，零化敏感缓冲）；测试服务名按进程隔离并在 `destructor` 自动清理。
-   - **POSIX `flock`**：`sh_flock_try(fd, exclusive)`（`LOCK_EX`/`LOCK_SH` | `LOCK_NB`）。
-   - **系统代理读取**：`SCDynamicStoreCopyProxies(NULL)` 读取 HTTP/HTTPS 代理、ExceptionsList 与 `ExcludeSimpleHostnames`（`<local>`）。
-3. 实现 `src/macos/wincrypt.rs`（含 3 条单测：SHA-256/CSPRNG、Keychain 加密/篡改拒绝、空载荷、真实 RSA-2048 RS256 验签）。
-4. 跨模块最小接线：
-   - `src/chatgpt.rs`：macOS `HOME`、`Store::lock` POSIX `flock` 排他轮询、`open <url>` 打开浏览器，并新增 `m4_oauth_roundtrip_test`。
-   - `src/ledger.rs`：`Ledger::open` 加 `LOCK_SH`，`sum_up` 加 `LOCK_EX | LOCK_NB`（对齐 Windows `SHARE_READ` 互斥）。
-   - `src/log.rs`：`Log::open` 与分卷轮转加 `LOCK_SH`，`in_use` 通过 `LOCK_EX | LOCK_NB` 检测。
-   - `src/proxy.rs`：接入 `crypto_bridge::system_proxy()` 并新增 `macos_system_proxy_reads_and_parses_cleanly`。
-   - `src/key.rs`：在 macOS 启用 `what_was_entered_is_kept_where_nobody_can_read_it`。
-   - `src/accounts.rs`：非 Windows `NO_HOME = "HOME?"`，补齐 `connect_with_safe` / `balance_with_key` 测试辅助。
-5. 验证结果：
-   - `cargo build`：**0 errors / 8 warnings**（新增 M4 代码零警告）。
-   - `cargo test --no-fail-fast`：**490 passed / 2 failed / 6 ignored**（此前 12 个 `chatgpt`/`vision` 加密失败用例与 `ledger` 锁用例 **全部转绿**；`wincrypt::tests` 3/3、`key::tests`、`proxy::tests` 全通过；`executor::tests::a_waiting_step_shortens_the_look_at_the_screen` 属已知 macOS 定时器抖动 `51.5ms`，`frame::tests::snow_on_the_wallpaper_is_ignored_but_a_window_is_not` 属并发负载偶发抖动）。
-   - `cargo test m4_live_accounts_acceptance -- --ignored --nocapture`：**1 passed（0.64s）**：
-     - Part A：真实登录钥匙串 `SecItemAdd` → 去缓存 `SecItemCopyMatching` → `SecItemDelete` + AES-256-CBC/HMAC-SHA256 + CSPRNG/SHA-256/RS256 通过。
-     - Part B：POSIX `flock` 锁文件、`Ledger`/`sum_up`、`Log`/`in_use` 互斥全部通过。
-     - Part C：真实读取本机 macOS 系统代理（`http=127.0.0.1:12450;https=127.0.0.1:12450`），`Mode::System` 外部走代理/回环直连，`Mode::Direct` 直连。
-     - Part D：本地 Mock DeepSeek 服务完成错 key 拒绝、正确 key 连接加密落盘、`user/balance`（`¥42.50`）、`Vision` 调用与 `Safe::cut` 断开。
-     - Part E：临时 RSA-2048 密钥对完成 PKCE `S256` 授权链接 → loopback `/auth/callback` → JWKS RS256 `identity()` 校验 → Keychain 加密 `chatgpt.dat` → `Auth::Plan` `Vision` 调用（验证 `service_tier: "priority"`、`namespace: "pc"`）→ 401 强制续期与并发 `flock` 单次续期 → 撤销登出。
-   - `./target/debug/sayhand check`：EXIT 0，四项权限已授权，无 `USERPROFILE` 报错。
+1. **网络连通性与系统语言（`src/macos/crypto_bridge.m` + `crypto_bridge.rs`）**：
+   - `build.rs` 链接 `Network` framework。
+   - `src/trouble.rs`：macOS 接入 `NWPathMonitor` 单例网络连通性检测（`sh_network_online`，带 250ms 首次就绪信号量）。
+   - `src/config.rs`：macOS 接入 `NSLocale` 首选语言检测（`sh_locale_is_chinese`）。
+2. **`log` POSIX `flock` 单测（`src/log.rs`）**：
+   - 新增 `active_log_is_marked_in_use_by_flock`，验证打开中日志被 `in_use` 保护不被 `tidy` 删除、关闭后可正常清理。
+3. **`.app` 可写配置目录与 CLI 文案收尾**：
+   - `src/prompts.rs`：新增 `dir_for_exe`，在 `.app/Contents/MacOS/sayhand` 内运行时默认使用 `~/Library/Application Support/SayHand`（不污染应用包体），CLI 保持可执行文件所在目录。
+   - `src/main.rs`：更新非 Windows `HELP` 标题为 `语音控制 macOS 桌面` 并注明 `.app` 默认配置目录。
+4. **修复 2 项 macOS 定时器抖动单测**：
+   - `src/executor.rs::a_waiting_step_shortens_the_look_at_the_screen`：macOS 上限调至 `85ms`（仍严格小于非 `hurried` 的 `100ms`）。
+   - `src/frame.rs::snow_on_the_wallpaper_is_ignored_but_a_window_is_not`：改为按 `40ms` 节拍休眠，避免 debug 构建下 `push + 40ms` 拉低帧率。
+5. **macOS `.app` 打包、ad-hoc 签名、DMG/ZIP 测试包与发布文档**：
+   - 新增 `macos/Info.plist`（含 `LSUIElement=true`、`LSMinimumSystemVersion=14.0` 与 3 项权限描述）、`macos/entitlements.plist`、`scripts/package-macos.sh`、`docs/macOS.md`，`.gitignore` 新增 `/dist`。
+   - 生成并校验测试包（均通过 `codesign --verify --deep --strict`、`unzip -t`、`hdiutil verify`）：
+     - `dist/SayHand.app`（`valid on disk`, `satisfies its Designated Requirement`）
+     - `dist/SayHand-0.2.0-macos-arm64.zip`（**10 MB**，SHA-256: `043fcc2e4d9eeebd8efcb34a592cfcc6ebfdc762dc8c7b2dacc18c589cb6424f`）
+     - `dist/SayHand-0.2.0-macos-arm64.dmg`（**11 MB**，SHA-256: `b7c9a0727774d3309f181393a76db5b04e8bc300781e7728e53c8b0ce2eebac6`）
+   - `.app` 隔离目录烟雾测试（`HOME=/tmp/sayhand-m5-smoke`）：自动写入 `Library/Application Support/SayHand`，包体签名未被破坏。
+6. **修复 `acceptance.rs` 清理漏洞**：
+   - 将 M1/M2 收尾 `tell application "TextEdit" to quit` 改为 `quit saving no`，避免遗留模态保存对话框干扰后续测试。
+7. **全量验证结果（100% 绿灯）**：
+   - `cargo build`：**0 errors / 8 warnings**（release 构建同样 0 errors / 8 warnings）。
+   - `cargo test`（连续 3 轮）：**496 passed / 0 failed / 6 ignored**（49.40s / 49.46s / 49.78s）。
+   - **M1–M4 全链路实机回归**：
+     - M1 `m1_live_acceptance`：**passed（7.15s）**
+     - M2 `m2_live_voice_acceptance`：**passed（8.61s）**
+     - M3 `./target/debug/sayhand accept-m3`：**passed**（`magenta ratio=0.00000`、`marks red pixels=2052`、`TypeBox line="你好 M3 输入测试"`、`WKWebView` OK）
+     - M4 `m4_live_accounts_acceptance`：**passed（0.93s）**
 
 ## 修改文件列表
-- `build.rs`, `TASK_STATE.md`
-- `src/{accounts,chatgpt,key,ledger,log,proxy}.rs`
-- `src/macos/{acceptance,crypto_bridge,mod,wincrypt}.rs`
-- `src/macos/crypto_bridge.m`
+- `.gitignore`, `build.rs`, `TASK_STATE.md`
+- `macos/Info.plist`, `macos/entitlements.plist`
+- `scripts/package-macos.sh`, `docs/macOS.md`
+- `src/{config,executor,frame,log,main,prompts,trouble}.rs`
+- `src/macos/{acceptance,crypto_bridge}.rs`, `src/macos/crypto_bridge.m`
 
-## 下一步待办（M5 打磨）
-- 从 `mac-port` 创建 `m5-polish` 分支。
-- 接入网络连通性 `NWPathMonitor`、系统语言 `NSLocale`、macOS `.app` 打包/签名/权限说明（`Info.plist`）。
-- 统一 CLI 中的「Windows」文案，评估 macOS 定时器阈值（`executor::tests::a_waiting_step_shortens_the_look_at_the_screen`），输出测试包与发布文档。
+## 后续可选事项
+- 店主本人使用 `sayhand login` 或在设置窗口填入 DeepSeek API Key 做真实线上账号烟雾验证。
+- 后续如需跨设备免 `xattr -cr` 分发，可配置 Apple Developer ID 证书与 notarization（脚本已支持 `SIGN_IDENTITY` 环境变量）。

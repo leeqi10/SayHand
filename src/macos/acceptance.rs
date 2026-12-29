@@ -303,7 +303,7 @@ fn m1_live_acceptance() {
         .status();
     if !was_running {
         let _ = Command::new("osascript")
-            .args(["-e", r#"tell application "TextEdit" to quit"#])
+            .args(["-e", r#"tell application "TextEdit" to quit saving no"#])
             .status();
     }
 
@@ -740,7 +740,7 @@ fn m2_live_voice_acceptance() {
             .status();
         if !was_running {
             let _ = Command::new("osascript")
-                .args(["-e", r#"tell application "TextEdit" to quit"#])
+                .args(["-e", r#"tell application "TextEdit" to quit saving no"#])
                 .status();
         }
         let _ = std::fs::remove_dir_all(&tmp_dir);

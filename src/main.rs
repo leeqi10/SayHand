@@ -76,6 +76,7 @@ use windows::Win32::System::Console::*;
 #[cfg(windows)]
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 
+#[cfg(windows)]
 const HELP: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"), " — 语音控制 Windows 桌面
 
 用法：", env!("CARGO_PKG_NAME"), " <命令> [选项]；不带命令时打开界面
@@ -96,6 +97,46 @@ const HELP: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"
 
 通用选项：
   --config <文件>      设置文件，默认为程序目录下的 settings.toml；prompts/ 和 .env 在同一目录
+  --provider <名称>    覆盖 [model] provider
+  --auth <方式>        覆盖 auth：api_key | chatgpt
+
+run 的选项：
+  --execute            执行鼠标键盘操作
+  --start              启动后立即开始会话
+  --mic <名称>         麦克风名称的一部分
+
+测试选项（不能与 --execute 同用）：
+  --sim <文件>         用模拟桌面代替真实屏幕，如 testdata/sim/sim.json
+  --state <名称>       模拟桌面的初始画面
+  --wav <文件>         用 PCM16 WAV 代替麦克风
+  --say <文字>         模拟终端输入，可重复；仅限未使用 Live 时
+  --touch-at <时间>    模拟用户点击，如 9000:600,750;16000:80,20（毫秒:x,y）
+  --shots <目录>       保存模拟桌面的每个画面
+  --memory <目录>      从这里读写用户偏好和使用记录；测试时默认不读不写
+  --early-audio        连接建立前就开始播放 WAV
+  --once <秒>          完成后退出，最长运行时间");
+
+#[cfg(not(windows))]
+const HELP: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"), " — 语音控制 macOS 桌面
+
+用法：", env!("CARGO_PKG_NAME"), " <命令> [选项]；不带命令时打开界面
+
+  run              运行；默认只记录动作，不操作鼠标键盘
+  login [--new]    用 ChatGPT 账号登录，供 auth = \"chatgpt\" 使用；--new 更换账号
+  logout           退出登录并删除本机凭据
+  models           列出 ChatGPT 订阅可用的模型
+  check            检查设置、key、麦克风和显示器，不联网
+  speed <名称>     GPT 的速度：fast 快速，请求带 fast 模式 | normal 普通，单价是快速的一半
+  guide            打开程序，再走一遍第一次使用时的引导
+  restore          恢复默认设置和提示词，当前文件移到 backup-<时间>/
+  prompt           输出发给模型的提示词和工具定义
+  mic              测量各麦克风的音量，不保存、不联网
+  cursor           演示光标叠加层
+  annotate-demo    演示屏幕标注；--png <目录> 输出为图片
+  bench <targets.json> <图片目录> [--limit <n>]    测量点击命中率和延迟，产生费用
+
+通用选项：
+  --config <文件>      设置文件（.app 内运行默认 ~/Library/Application Support/SayHand/settings.toml；CLI 默认程序目录）；prompts/ 和 .env 在同一目录
   --provider <名称>    覆盖 [model] provider
   --auth <方式>        覆盖 auth：api_key | chatgpt
 
