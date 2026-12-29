@@ -51,7 +51,11 @@ impl Out {
         if self.written > 0 && self.written + line.len() as u64 > self.most {
             self.part += 1;
             match File::create(self.dir.join(self.name())) {
-                Ok(f) => (self.file, self.written) = (f, 0),
+                Ok(f) => {
+                    #[cfg(target_os = "macos")]
+                    let _ = crate::macos::crypto_bridge::try_flock(&f, false);
+                    (self.file, self.written) = (f, 0);
+                }
                 Err(_) => self.part -= 1,
             }
             self.tidy();
@@ -78,6 +82,8 @@ impl Log {
         std::fs::create_dir_all(dir)?;
         let stem = format!("run-{}-{}", chrono::Local::now().format("%Y%m%d-%H%M%S"), std::process::id());
         let file = File::create(dir.join(format!("{stem}.jsonl")))?;
+        #[cfg(target_os = "macos")]
+        let _ = crate::macos::crypto_bridge::try_flock(&file, false);
         let out = Out { file, dir: dir.into(), stem, part: 1, written: 0, most: PART, keep_days: 0, max_total: 0, tidied: Instant::now() };
         Ok(Self { out: Arc::new(Mutex::new(out)), t0: Instant::now(), audio0: Arc::default(), text, thoughts: false })
     }
@@ -148,7 +154,15 @@ fn in_use(path: &Path) -> bool {
     OpenOptions::new().read(true).share_mode(SHARE_READ_AND_DELETE).open(path).is_err()
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn in_use(path: &Path) -> bool {
+    let Ok(f) = std::fs::OpenOptions::new().read(true).open(path) else {
+        return false;
+    };
+    !matches!(crate::macos::crypto_bridge::try_flock(&f, true), Ok(true))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn in_use(_path: &Path) -> bool {
     false
 }
@@ -170,6 +184,11 @@ pub fn tidy(dir: &Path, keep_days: u64, max_total: u64) {
             total -= size;
         }
     }
+}
+
+#[cfg(test)]
+pub fn in_use_for_test(path: &Path) -> bool {
+    in_use(path)
 }
 
 #[cfg(test)]

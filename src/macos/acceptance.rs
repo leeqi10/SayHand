@@ -763,3 +763,190 @@ fn m3_live_ui_acceptance() {
         .expect("spawn `cargo run -- accept-m3`");
     assert!(status.success(), "sayhand accept-m3 failed with status: {status}");
 }
+
+#[test]
+#[ignore = "real-machine M4 acceptance: Keychain, CSPRNG/SHA256/RS256, POSIX flock, system proxy, DeepSeek & ChatGPT OAuth"]
+fn m4_live_accounts_acceptance() {
+    use crate::accounts::{Accounts, Who};
+    use crate::auth::Auth;
+    use crate::chatgpt;
+    use crate::config::{Api, Budget, Config, Price};
+    use crate::key::{Key, Safe};
+    use crate::ledger::{Ledger, sum_up_for_test};
+    use crate::log::{Log, in_use_for_test};
+    use crate::macos::crypto_bridge;
+    use crate::prompts::{Case, Home, Prompts};
+    use crate::proxy::{self, Mode};
+    use crate::vision::{Ask, ModelEv, Vision};
+    use crate::wincrypt;
+    use serde_json::json;
+    use std::fs::OpenOptions;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let tmp_dir = std::env::temp_dir().join(format!("sayhand-m4-live-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).expect("create tmp dir");
+
+    // ---- Part A: macOS Login Keychain + AES-256-CBC/HMAC-SHA256 + CSPRNG/SHA256/RS256 ----
+    let probe_svc = format!("com.sayhand.m4-accept.{}", std::process::id());
+    crypto_bridge::keychain_roundtrip_probe(&probe_svc).expect("Keychain SecItemAdd -> uncached SecItemCopyMatching -> SecItemDelete failed");
+    let sha_hex: String = wincrypt::sha256(b"abc").iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(sha_hex, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    assert_ne!(wincrypt::random::<32>(), wincrypt::random::<32>());
+    let sealed = wincrypt::seal(b"m4-secret-value").expect("seal");
+    assert!(!sealed.windows(6).any(|w| w == b"secret"));
+    assert_eq!(wincrypt::unseal(&sealed).expect("unseal"), b"m4-secret-value");
+    let empty_sealed = wincrypt::seal(b"").expect("seal empty");
+    assert_eq!(wincrypt::unseal(&empty_sealed).expect("unseal empty"), b"");
+    let mut tampered = sealed.clone();
+    tampered[sealed.len() / 2] ^= 0x01;
+    assert!(wincrypt::unseal(&tampered).is_err(), "tampered ciphertext must fail");
+    let (n, e, sig) = crypto_bridge::rsa_generate_and_sign_test(b"m4-rs256-data").expect("rsa sign");
+    assert!(wincrypt::rs256(&n, &e, b"m4-rs256-data", &sig));
+    assert!(!wincrypt::rs256(&n, &e, b"m4-rs256-bad", &sig));
+    println!("[M4] Part A Keychain + Crypto OK (probe={probe_svc})");
+
+    // ---- Part B: POSIX flock across lock file, Ledger, and Log ----
+    let lock_path = tmp_dir.join("excl.lock");
+    let f1 = OpenOptions::new().write(true).create(true).truncate(false).open(&lock_path).unwrap();
+    let f2 = OpenOptions::new().write(true).create(true).truncate(false).open(&lock_path).unwrap();
+    assert!(crypto_bridge::try_flock(&f1, true).unwrap(), "f1 should acquire exclusive flock");
+    assert!(!crypto_bridge::try_flock(&f2, true).unwrap(), "f2 must be blocked while f1 holds LOCK_EX");
+    drop(f1);
+    assert!(crypto_bridge::try_flock(&f2, true).unwrap(), "f2 should acquire after f1 drops");
+    drop(f2);
+
+    let ledger_path = tmp_dir.join("costs.jsonl");
+    std::fs::write(&ledger_path, format!("{}\n", json!({"at": "2026-01-01T10:00:00.000", "kind": "model", "usd": 1.0}))).unwrap();
+    let led = Ledger::open(&ledger_path, Budget::default(), Price::default()).unwrap();
+    assert!(sum_up_for_test(&ledger_path, "2026-12-29").is_err(), "sum_up must fail while Ledger is open");
+    drop(led);
+    sum_up_for_test(&ledger_path, "2026-12-29").expect("sum_up must succeed after Ledger closes");
+
+    let log_dir = tmp_dir.join("logs");
+    let log = Log::open(&log_dir, false).unwrap();
+    let log_file = std::fs::read_dir(&log_dir).unwrap().next().unwrap().unwrap().path();
+    assert!(in_use_for_test(&log_file), "open Log file must report in_use");
+    drop(log);
+    assert!(!in_use_for_test(&log_file), "closed Log file must not report in_use");
+    println!("[M4] Part B POSIX flock (file, Ledger, Log) OK");
+
+    // ---- Part C: Real macOS System Proxy (SCDynamicStoreCopyProxies) ----
+    let sys_proxy = crypto_bridge::system_proxy();
+    println!("[M4] Part C live macOS system proxy: {sys_proxy:?}");
+    proxy::set(Mode::System);
+    let resolved_ext = proxy::resolve_for_test("https", "api.deepseek.com", Some(443));
+    let resolved_local = proxy::resolve_for_test("https", "127.0.0.1", Some(8080));
+    assert_eq!(resolved_local, None, "loopback must bypass system proxy");
+    if sys_proxy.is_some() {
+        assert!(resolved_ext.is_some(), "external HTTPS must route through detected macOS system proxy");
+    }
+    proxy::set(Mode::Direct);
+    assert_eq!(proxy::resolve_for_test("https", "api.deepseek.com", Some(443)), None, "Mode::Direct must bypass system proxy");
+    proxy::set(Mode::System);
+    println!("[M4] Part C System Proxy routing OK (ext={resolved_ext:?})");
+
+    // ---- Parts D & E: Async dual-channel account acceptance ----
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        // Part D: DeepSeek API mock server (connect / reject bad key / balance / Vision call / cut)
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ds_base = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = vec![];
+                    let head_end = loop {
+                        let n = sock.read_buf(&mut buf).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break p;
+                        }
+                    };
+                    let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
+                    let low = head.to_lowercase();
+                    let first = head.lines().next().unwrap_or("");
+                    let len: usize = low
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:"))
+                        .and_then(|v| v.trim().parse().ok())
+                        .unwrap_or(0);
+                    let total = head_end + 4 + len;
+                    while buf.len() < total {
+                        if sock.read_buf(&mut buf).await.unwrap_or(0) == 0 {
+                            return;
+                        }
+                    }
+                    let ok_auth = low.contains("authorization: bearer sk-m4-deepseek-valid");
+                    let (status, ctype, body) = if !ok_auth {
+                        ("401 Unauthorized", "application/json", json!({"error": {"code": "invalid_api_key"}}).to_string())
+                    } else if first.contains("/v1/models") {
+                        ("200 OK", "application/json", json!({"data": [{"id": "deepseek-vision"}]}).to_string())
+                    } else if first.contains("/v1/user/balance") {
+                        ("200 OK", "application/json", json!({"is_available": true, "balance_infos": [{"currency": "CNY", "total_balance": "42.50"}]}).to_string())
+                    } else if first.contains("/v1/responses") {
+                        let ev = json!({"type": "response.completed", "response": {"usage": {"input_tokens": 12, "output_tokens": 6}}});
+                        ("200 OK", "text/event-stream", format!("data: {ev}\n\n"))
+                    } else {
+                        ("404 Not Found", "text/plain", "not found".into())
+                    };
+                    let resp = format!("HTTP/1.1 {status}\r\ncontent-type: {ctype}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        let home_dir = tmp_dir.join("ds-home");
+        let accounts = Accounts(Home(home_dir.clone()));
+        accounts.0.prepare().unwrap();
+        let settings_path = accounts.0.settings();
+        let txt = std::fs::read_to_string(&settings_path).unwrap();
+        let patched = crate::config::with_line(&txt, "provider.deepseek", "url", &json!(ds_base).to_string()).unwrap();
+        std::fs::write(&settings_path, patched).unwrap();
+
+        let safe = Safe::new_for_test(tmp_dir.join("ds-safe"));
+        let bad = accounts.connect_with_safe(&safe, Who::DeepSeek, "sk-wrong-key", "").await;
+        assert!(bad.is_err(), "wrong DeepSeek key must be rejected");
+        accounts.connect_with_safe(&safe, Who::DeepSeek, "sk-m4-deepseek-valid", "").await.expect("valid DeepSeek key must connect");
+        let sealed_raw = std::fs::read(safe.folder().join("DEEPSEEK_API_KEY.dat")).expect("sealed key file");
+        assert!(!sealed_raw.windows(10).any(|w| w == b"sk-m4-deep"), "DeepSeek key must be encrypted at rest");
+        assert_eq!(accounts.api(), Api::DeepSeek, "connect must switch provider to deepseek");
+        assert_eq!(accounts.balance_with_key(&Key::from("DEEPSEEK_API_KEY", "sk-m4-deepseek-valid").unwrap()).await.as_deref(), Some("¥42.50"));
+
+        let cfg = Config::load(&settings_path, None, None).unwrap().beside(&home_dir);
+        let vision = Vision {
+            http: crate::vision::client().unwrap(),
+            auth: Auth::Key(Key::from("DEEPSEEK_API_KEY", "sk-m4-deepseek-valid").unwrap()),
+            provider: cfg.provider.clone(),
+            quality: 80,
+            prompts: Arc::new(Prompts::default()),
+            case: Case {
+                screens: false, small: false, parts: false, twice: false, ahead: false,
+                ask_first: false, elevated: false, whole: true, film: false, open_task: false,
+                memory: false, records: false, english: false,
+            },
+            line: None,
+        };
+        let ds_ledger = Ledger::open(&tmp_dir.join("ds-costs.jsonl"), Budget::default(), Price::default()).unwrap();
+        let hold = ds_ledger.hold(&cfg.provider.model, "", 0).unwrap();
+        let mut ds_ok = false;
+        vision.ask(Ask::quick("M4 DeepSeek test".into(), (false, false)), hold, |_, ev| {
+            if matches!(ev, ModelEv::End { .. }) {
+                ds_ok = true;
+            }
+        }).await;
+        assert!(ds_ok, "DeepSeek Vision call should complete");
+        safe.cut("DEEPSEEK_API_KEY", &cfg.env_file).unwrap();
+        assert_eq!(safe.get("DEEPSEEK_API_KEY"), None, "DeepSeek key should be removed after cut");
+        println!("[M4] Part D DeepSeek connect/seal/balance/Vision/cut OK");
+
+        // Part E: ChatGPT OAuth/PKCE/RS256/Vision/401-rotation/flock-refresh/revoke
+        chatgpt::tests::m4_oauth_roundtrip_test().await.expect("Part E ChatGPT OAuth roundtrip failed");
+    });
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    println!("[M4] ALL LIVE ACCOUNTS & CRYPTO ACCEPTANCE CHECKS PASSED");
+}

@@ -64,6 +64,11 @@ impl Safe {
         Some(Self(PathBuf::from(home).join(concat!(".", env!("CARGO_PKG_NAME")))))
     }
 
+    #[cfg(test)]
+    pub fn new_for_test(dir: PathBuf) -> Self {
+        Self(dir)
+    }
+
     /// Other things that belong to the user and not to one version of the program are here as well.
     pub fn folder(&self) -> &Path {
         &self.0
@@ -143,7 +148,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn what_was_entered_is_kept_where_nobody_can_read_it() {
         let safe = Safe(std::env::temp_dir().join(format!("sayhand-safe-{}", std::process::id())));
