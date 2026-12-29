@@ -1,55 +1,89 @@
-//! M0 macOS stub for the floating ball UI (`src/ball.rs`).
-//! To be replaced in M3 with an AppKit floating ball window.
-use crate::overlay::{Bar, Pointer, Press, StopButton};
-use crate::trouble::Trouble;
-use crate::ui::Front;
-use anyhow::{Result, bail};
-use std::time::Duration;
+//! macOS AppKit `Glass` surface used by `src/ball.rs`.
+//! Always sets `excluded = true` (`NSWindowSharingNone` + `SCContentFilter excludingWindows`)
+//! so neither the ball nor its flying pointer appear in screenshots.
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Engine {
-    Off,
-    Starting,
-    On,
-    Trouble { text: String, button: String, why: String },
+use crate::macos::ui_bridge;
+use anyhow::Result;
+use std::ffi::{CString, c_void};
+use std::sync::Mutex;
+
+extern "C" fn on_click(ctx: *mut c_void, x: i32, y: i32, right: bool) {
+    if ctx.is_null() {
+        return;
+    }
+    let slot = unsafe { &*(ctx as *const Mutex<Option<(i32, i32, bool)>>) };
+    if let Ok(mut g) = slot.lock() {
+        *g = Some((x, y, right));
+    }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Wish {
-    Press(Press),
-    Mend(Trouble),
-    Line(String),
+pub struct Glass {
+    ptr: *mut c_void,
+    pressed: Box<Mutex<Option<(i32, i32, bool)>>>,
+    pub shown: bool,
+    pub takes: bool,
 }
 
-#[derive(Clone)]
-pub struct Ball;
+unsafe impl Send for Glass {}
 
-impl Pointer for Ball {
-    fn at(&self, _x: i32, _y: i32) {}
-    fn press(&self) {}
-    fn stay(&self) {}
-    fn leave(&self) {}
-    fn bar(&self, _: Option<Bar>) {}
-}
-
-impl Ball {
-    pub fn start(_buttons: StopButton, _wish: impl Fn(Wish) + Send + 'static) -> Result<Self> {
-        bail!("macOS 小球 UI 尚未实现（计划于 M3）")
+impl Glass {
+    pub fn new(title: &str) -> Result<Self> {
+        let pressed = Box::new(Mutex::new(None));
+        let ctitle = CString::new(title).unwrap_or_default();
+        let ptr = unsafe {
+            ui_bridge::sh_layer_window_new(
+                ctitle.as_ptr(),
+                true,
+                true,
+                Some(on_click),
+                (&*pressed as *const Mutex<Option<(i32, i32, bool)>>) as *mut c_void,
+            )
+        };
+        if ptr.is_null() {
+            anyhow::bail!("无法创建 macOS 悬浮窗：{title}");
+        }
+        Ok(Self { ptr, pressed, shown: false, takes: false })
     }
 
-    pub fn told(&self, _f: Front) {}
+    pub fn take_clicks(&mut self, yes: bool) {
+        if std::mem::replace(&mut self.takes, yes) != yes {
+            unsafe { ui_bridge::sh_layer_window_set_clicks(self.ptr, yes) };
+        }
+    }
 
-    pub fn engine(&self, _e: Engine) {}
+    pub fn take_pressed(&self) -> Option<(i32, i32, bool)> {
+        self.pressed.lock().ok().and_then(|mut g| g.take())
+    }
 
-    pub fn pointer(&self, _size: u32, _rest: Duration) {}
+    pub fn show(&mut self, bgra: &[u8], w: usize, h: usize, at: (i32, i32), alpha: f32) -> Result<()> {
+        unsafe {
+            ui_bridge::sh_layer_window_show(
+                self.ptr,
+                bgra.as_ptr(),
+                w as u32,
+                h as u32,
+                at.0,
+                at.1,
+                alpha,
+            );
+        }
+        self.shown = true;
+        Ok(())
+    }
 
-    pub fn hint(&self, _text: &str) {}
+    pub fn shift(&self, at: (i32, i32)) {
+        unsafe { ui_bridge::sh_layer_window_shift(self.ptr, at.0, at.1) };
+    }
 
-    pub fn pressed(&self, _p: Press) {}
+    pub fn hide(&mut self) {
+        if std::mem::take(&mut self.shown) {
+            unsafe { ui_bridge::sh_layer_window_hide(self.ptr) };
+        }
+    }
+}
 
-    pub fn hide(&self, _yes: bool) {}
-
-    pub fn from(&self, _mid: (f32, f32), _side: f32) {}
-
-    pub fn quit(&self) {}
+impl Drop for Glass {
+    fn drop(&mut self) {
+        unsafe { ui_bridge::sh_layer_window_destroy(self.ptr) };
+    }
 }

@@ -4,20 +4,30 @@
 //! only while no work can go on, and there is no hook, the ball takes the clicks itself.
 //! All sizes are in units: pixels at 100 % scaling.
 use crate::annotate::{Draw, Measure, Rgb};
+#[cfg(windows)]
 use crate::annotate_window::{D2, Dib};
+#[cfg(not(windows))]
+use crate::annotate_window::D2;
 use crate::overlay::{Bar, Pointer, Press, StopButton, display, scaling};
 use crate::trouble::Trouble;
 use crate::type_box::{self, Room, Said, Sizes, TypeBox};
 use crate::ui::{Face, Front, t};
 use anyhow::{Context, Result};
+#[cfg(windows)]
 use std::cell::Cell;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows::Win32::Foundation::*;
+#[cfg(windows)]
 use windows::Win32::Graphics::Dwm::DwmFlush;
+#[cfg(windows)]
 use windows::Win32::Graphics::Gdi::*;
+#[cfg(windows)]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::*;
+#[cfg(windows)]
 use windows::core::{PCWSTR, w};
 
 /// Height of the white strip, and how far below the edge it is.
@@ -643,11 +653,13 @@ fn words(d2: &mut D2, text: &str, w: f32, h: f32, color: Rgb, k: f32, center: bo
 
 // ---- windows ----
 
+#[cfg(windows)]
 thread_local! {
     /// Where the user has pressed, while the ball takes clicks itself, and whether with the right button.
     static PRESSED: Cell<Option<(i32, i32, bool)>> = const { Cell::new(None) };
 }
 
+#[cfg(windows)]
 extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match m {
         WM_LBUTTONDOWN | WM_RBUTTONUP => {
@@ -663,6 +675,7 @@ extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
 }
 
 /// A window that shows a picture of ours, and nothing where that is clear.
+#[cfg(windows)]
 struct Glass {
     hwnd: HWND,
     dib: Option<Dib>,
@@ -670,6 +683,40 @@ struct Glass {
     takes: bool,
 }
 
+#[cfg(target_os = "macos")]
+struct Glass(crate::macos::ball::Glass, bool, bool);
+
+#[cfg(target_os = "macos")]
+impl Glass {
+    fn new(name: &str) -> Result<Self> {
+        Ok(Self(crate::macos::ball::Glass::new(name)?, false, false))
+    }
+
+    fn take_clicks(&mut self, yes: bool) {
+        self.1 = yes;
+        self.0.take_clicks(yes);
+    }
+
+    fn take_pressed(&self) -> Option<(i32, i32, bool)> {
+        self.0.take_pressed()
+    }
+
+    fn show(&mut self, p: &Picture, at: (i32, i32), alpha: f32) -> Result<()> {
+        self.2 = true;
+        self.0.show(&p.px, p.w, p.h, at, alpha)
+    }
+
+    fn shift(&self, at: (i32, i32)) {
+        self.0.shift(at);
+    }
+
+    fn hide(&mut self) {
+        self.2 = false;
+        self.0.hide();
+    }
+}
+
+#[cfg(windows)]
 impl Glass {
     fn new(class: PCWSTR) -> Result<Self> {
         unsafe {
@@ -725,9 +772,29 @@ impl Glass {
     }
 }
 
+#[cfg(windows)]
 impl Drop for Glass {
     fn drop(&mut self) {
         let _ = unsafe { DestroyWindow(self.hwnd) };
+    }
+}
+
+impl Glass {
+    #[cfg(windows)]
+    fn is_shown(&self) -> bool {
+        self.shown
+    }
+    #[cfg(target_os = "macos")]
+    fn is_shown(&self) -> bool {
+        self.2
+    }
+    #[cfg(windows)]
+    fn is_taking(&self) -> bool {
+        self.takes
+    }
+    #[cfg(target_os = "macos")]
+    fn is_taking(&self) -> bool {
+        self.1
     }
 }
 
@@ -756,7 +823,11 @@ impl Flight {
     fn new(size: f32, rest: Duration) -> Result<Self> {
         let now = Instant::now();
         // the window with our marks goes right under the one of this class
-        Ok(Self { glass: Glass::new(w!("sayhand pointer"))?, at: None, off: (now, (0.0, 0.0)), leaving: None, tapped: None, busy: now, stays: false, rest, size, plain: None })
+        #[cfg(windows)]
+        let glass = Glass::new(w!("sayhand pointer"))?;
+        #[cfg(target_os = "macos")]
+        let glass = Glass::new("sayhand pointer")?;
+        Ok(Self { glass, at: None, off: (now, (0.0, 0.0)), leaving: None, tapped: None, busy: now, stays: false, rest, size, plain: None })
     }
 
     /// It is not in the ball.
@@ -827,7 +898,7 @@ impl Flight {
         let whole = (side * (FRAME / self.size).max(1.0) + 2.0 * more).ceil() as usize + 2;
         let corner = ((at.0 - tip * grown - more).floor(), (at.1 - tip * grown - more).floor());
         let place = (corner.0 as i32, corner.1 as i32);
-        if tap.is_none() && t == 0.0 && self.plain == Some(k) && self.glass.shown {
+        if tap.is_none() && t == 0.0 && self.plain == Some(k) && self.glass.is_shown() {
             self.glass.shift(place);
             return false;
         }
@@ -991,19 +1062,27 @@ struct Stage {
 impl Stage {
     fn new(buttons: StopButton, own: Sender<Cmd>, wish: Box<dyn Fn(Wish)>) -> Result<Self> {
         let [x0, y0, x1, y1] = display((0, 0));
+        #[cfg(target_os = "macos")]
+        let inset = crate::macos::ui_bridge::display_top_inset((x0 + x1) / 2, y0 + 10);
+        #[cfg(not(target_os = "macos"))]
+        let inset = 0;
         let k = scaling((0, 0));
         let state = State { face: Face::default(), engine: Engine::Off, note: None, done: None, hint: None, trouble: None, typing: None, last: String::new(), stopped: None, hidden: false };
         let d2 = D2::new()?;
         let layout = layout(&Look::ball(Pose::Rest), &d2, k);
+        #[cfg(windows)]
+        let glass = Glass::new(w!("sayhand ball"))?;
+        #[cfg(target_os = "macos")]
+        let glass = Glass::new("sayhand ball")?;
         Ok(Self {
             own,
             wish,
             buttons,
             d2,
-            glass: Glass::new(w!("sayhand ball"))?,
+            glass,
             flight: Flight::new(FLYING, Duration::from_secs(4))?,
             state,
-            screen: [x0, y0, x1 - x0, y1 - y0],
+            screen: [x0, y0 + inset, x1 - x0, (y1 - y0 - inset).max(1)],
             k,
             pictures: Pictures::new(k, FLYING)?,
             look: None,
@@ -1035,7 +1114,7 @@ impl Stage {
             let now = Instant::now();
             let (quick, lively) = (self.hurries(now), self.moves(now));
             // the last picture of a movement is drawn at once; breathing needs fewer pictures; without anything that moves it only looks now and then whether the mouse is on it
-            let wait = if quick || !self.rests { Duration::ZERO } else if lively { Duration::from_millis(33) } else { self.state.next(now).unwrap_or(Duration::MAX).min(Duration::from_millis(if self.flight.out() || self.glass.takes { 60 } else if self.glass.shown { 80 } else { 250 })) };
+            let wait = if quick || !self.rests { Duration::ZERO } else if lively { Duration::from_millis(33) } else { self.state.next(now).unwrap_or(Duration::MAX).min(Duration::from_millis(if self.flight.out() || self.glass.is_taking() { 60 } else if self.glass.is_shown() { 80 } else { 250 })) };
             let mut next = match rx.recv_timeout(wait) {
                 Ok(c) => Some(c),
                 Err(RecvTimeoutError::Timeout) => None,
@@ -1048,11 +1127,20 @@ impl Stage {
                 self.on(c);
                 next = rx.try_recv().ok();
             }
-            let mut m = MSG::default();
-            while unsafe { PeekMessageW(&mut m, None, 0, 0, PM_REMOVE) }.as_bool() {
-                unsafe { DispatchMessageW(&m) };
+            #[cfg(windows)]
+            {
+                let mut m = MSG::default();
+                while unsafe { PeekMessageW(&mut m, None, 0, 0, PM_REMOVE) }.as_bool() {
+                    unsafe { DispatchMessageW(&m) };
+                }
+                if let Some((x, y, right)) = PRESSED.take()
+                    && let Some(p) = self.buttons.at(x, y)
+                {
+                    self.on(Cmd::Pressed(if right { Press::Menu } else { p }));
+                }
             }
-            if let Some((x, y, right)) = PRESSED.take()
+            #[cfg(target_os = "macos")]
+            if let Some((x, y, right)) = self.glass.take_pressed()
                 && let Some(p) = self.buttons.at(x, y)
             {
                 self.on(Cmd::Pressed(if right { Press::Menu } else { p }));
@@ -1062,9 +1150,12 @@ impl Stage {
             self.draw();
             if quick {
                 // one picture for each the screen shows
+                #[cfg(windows)]
                 if unsafe { DwmFlush() }.is_err() {
                     std::thread::sleep(Duration::from_millis(16));
                 }
+                #[cfg(not(windows))]
+                std::thread::sleep(Duration::from_millis(16));
             }
         }
     }
@@ -1202,6 +1293,11 @@ impl Stage {
 
     /// Onto another display, or one that has changed.
     fn move_to(&mut self, screen: [i32; 4], k: f32) {
+        #[cfg(target_os = "macos")]
+        let screen = {
+            let inset = crate::macos::ui_bridge::display_top_inset(screen[0] + screen[2] / 2, screen[1] + 10);
+            [screen[0], screen[1] + inset, screen[2], (screen[3] - inset).max(1)]
+        };
         if screen == self.screen && k == self.k {
             return;
         }
@@ -1231,8 +1327,16 @@ impl Stage {
     /// The little cross is there while the mouse is on the ball or on what stands beside it.
     fn hover(&mut self) {
         let may = self.look.is_some() && self.comes.is_none() && (self.state.typing.is_some() || self.state.idle());
-        let mut p = POINT::default();
-        let over = may && unsafe { GetCursorPos(&mut p) }.is_ok() && self.layout.areas(self.screen, self.k, false, true).iter().any(|(_, [x0, y0, x1, y1])| (*x0..*x1).contains(&p.x) && (*y0..*y1).contains(&p.y));
+        #[cfg(windows)]
+        let over = {
+            let mut p = POINT::default();
+            may && unsafe { GetCursorPos(&mut p) }.is_ok() && self.layout.areas(self.screen, self.k, false, true).iter().any(|(_, [x0, y0, x1, y1])| (*x0..*x1).contains(&p.x) && (*y0..*y1).contains(&p.y))
+        };
+        #[cfg(not(windows))]
+        let over = {
+            let (px, py) = crate::input::real_pointer().0;
+            may && self.layout.areas(self.screen, self.k, false, true).iter().any(|(_, [x0, y0, x1, y1])| (*x0..*x1).contains(&px) && (*y0..*y1).contains(&py))
+        };
         if over != std::mem::replace(&mut self.over, over) {
             self.cross.go(if over { 1.0 } else { 0.0 }, Instant::now());
             self.rests = false;
@@ -1646,6 +1750,7 @@ mod tests {
     }
 
     /// Every state on a light and a dark desktop, to look at: target/ball-<scaling>.png
+    #[cfg(windows)]
     #[test]
     #[ignore]
     fn every_state_as_a_picture() {
@@ -1740,6 +1845,7 @@ mod tests {
 
     /// With real windows, so it has to be started on a desktop of its own; it does nothing on the one the user sees. There Windows refuses the
     /// focus, and takes two seconds each time.
+    #[cfg(windows)]
     #[test]
     #[ignore]
     fn what_is_typed_beside_the_ball_arrives() {
@@ -1807,6 +1913,7 @@ mod tests {
         ball.quit();
     }
 
+    #[cfg(windows)]
     #[test]
     fn the_pointer_leaves_the_ball_and_comes_back() {
         std::thread::spawn(|| unsafe {

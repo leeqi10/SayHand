@@ -1,13 +1,15 @@
 //! The assistant's own mouse pointer: a small window that clicks pass through, that never takes the focus,
 //! and that is left out of screen captures so neither the model nor our own comparisons see it. It is there only while there is something
 //! to do, and goes to the top of the screen when that is over. There a bar says what is going on, with a button that stops it.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use crate::annotate_window::Pill;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use anyhow::Context;
 use anyhow::Result;
 #[cfg(windows)]
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+#[cfg(target_os = "macos")]
+use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -364,7 +366,20 @@ pub fn display(at: (i32, i32)) -> [i32; 4] {
     [i.rcMonitor.left, i.rcMonitor.top, i.rcMonitor.right, i.rcMonitor.bottom]
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn display(at: (i32, i32)) -> [i32; 4] {
+    let all = crate::macos::displays::list();
+    let hit = all
+        .iter()
+        .find(|d| (d.x..d.x + d.w as i32).contains(&at.0) && (d.y..d.y + d.h as i32).contains(&at.1))
+        .or_else(|| all.first());
+    match hit {
+        Some(d) => [d.x, d.y, d.x + d.w as i32, d.y + d.h as i32],
+        None => [0, 0, 1920, 1080],
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn display(_at: (i32, i32)) -> [i32; 4] {
     [0, 0, 1920, 1080]
 }
@@ -495,7 +510,97 @@ impl Overlay {
         Ok(Self(tx))
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    pub fn start(stop: StopButton, size: u32, rest: Duration) -> Result<Self> {
+        let ((tx, rx), (up_tx, up)) = (channel(), channel());
+        std::thread::spawn(move || {
+            let mut glass = match crate::macos::ball::Glass::new("sayhand pointer") {
+                Ok(g) => g,
+                Err(e) => return drop(up_tx.send(Err(e))),
+            };
+            let mut pill = Pill::new().ok();
+            let _ = up_tx.send(Ok(()));
+            let base = size as f32;
+            let scale = scaling((0, 0));
+            let arrow_size = base * scale;
+            let (side, tip) = sides(arrow_size);
+            let (mut at, mut shown, mut busy, mut ripple, mut leaving, mut stays) = ((0, 0), false, Instant::now(), None::<Instant>, None::<Leaving>, false);
+            let (mut bar, mut drawn) = (None::<Bar>, Instant::now());
+            let born = drawn;
+            loop {
+                let moves = bar.as_ref().is_some_and(|b| b.moves);
+                let wait = if ripple.is_some() || leaving.is_some() { 16 } else if moves { BAR_STEP.as_millis() as u64 } else if shown { 100 } else { 400 };
+                let mut next = match rx.recv_timeout(Duration::from_millis(wait)) {
+                    Ok(c) => Some(c),
+                    Err(RecvTimeoutError::Timeout) => None,
+                    Err(RecvTimeoutError::Disconnected) => return,
+                };
+                let (mut moved, mut leave) = (false, false);
+                while let Some(c) = next {
+                    match c {
+                        Cmd::At(x, y) => {
+                            busy = Instant::now();
+                            if leaving.take().is_some() {
+                                shown = false;
+                            }
+                            (at, moved, leave) = ((x, y), true, false);
+                        }
+                        Cmd::Press => {
+                            busy = Instant::now();
+                            ripple = Some(busy);
+                        }
+                        Cmd::Stay => (stays, leave) = (true, false),
+                        Cmd::Leave => (stays, leave) = (false, true),
+                        Cmd::Bar(b) => {
+                            if let Some(p) = &mut pill {
+                                stop.set(p.put(b.as_ref(), born.elapsed()));
+                            }
+                            (bar, drawn) = (b, Instant::now());
+                        }
+                    }
+                    next = rx.try_recv().ok();
+                }
+                if let (Some(b), Some(p)) = (bar.as_ref().filter(|b| b.moves && drawn.elapsed() >= BAR_STEP), &mut pill) {
+                    stop.set(p.put(Some(b), born.elapsed()));
+                    drawn = Instant::now();
+                }
+                let corner = |p: (i32, i32)| (p.0 - tip as i32, p.1 - tip as i32);
+                if moved {
+                    if !shown {
+                        let px = draw(arrow_size, None);
+                        let _ = glass.show(&px, side, side, corner(at), 1.0);
+                        shown = true;
+                    } else {
+                        glass.shift(corner(at));
+                    }
+                }
+                let r = ripple.map(|t| t.elapsed().as_secs_f32() / RIPPLE.as_secs_f32());
+                if let Some(rv) = r {
+                    ripple = ripple.filter(|_| rv < 1.0);
+                }
+                if shown && leaving.is_none() && (leave || !stays && busy.elapsed() > rest) {
+                    leaving = Some(Leaving::new(at));
+                }
+                if let Some(l) = &leaving {
+                    let (t, pos) = l.now();
+                    at = pos;
+                    let px = draw(arrow_size, r.filter(|v| *v < 1.0));
+                    let _ = glass.show(&px, side, side, corner(at), ((1.0 - t) * 4.0).clamp(0.0, 1.0));
+                    if t >= 1.0 {
+                        glass.hide();
+                        (shown, leaving) = (false, None);
+                    }
+                } else if let Some(rv) = r {
+                    let px = draw(arrow_size, (rv < 1.0).then_some(rv));
+                    let _ = glass.show(&px, side, side, corner(at), 1.0);
+                }
+            }
+        });
+        up.recv().context("光标窗口线程退出")??;
+        Ok(Self(tx))
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
     pub fn start(_stop: StopButton, _size: u32, _rest: Duration) -> Result<Self> {
         anyhow::bail!("macOS 光标叠加层尚未实现（计划于 M3）")
     }

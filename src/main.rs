@@ -11,7 +11,7 @@ mod annotate_window;
 mod app;
 mod audio;
 mod auth;
-#[cfg_attr(not(windows), path = "macos/ball.rs")]
+#[cfg_attr(not(any(windows, target_os = "macos")), path = "macos/ball.rs")]
 mod ball;
 mod bench;
 #[cfg_attr(not(windows), path = "macos/capture.rs")]

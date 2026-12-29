@@ -1,31 +1,29 @@
 # TASK_STATE
 
 ## 当前里程碑
-- **M2 语音**（已完成，已合并 `mac-port` 并推送 `origin/mac-port`）
+- **M3 小球 UI**（进行中：已完成代码实现、编译与单测，待实机 `m3_live_ui_acceptance` 验收与合并推送）
 
 ## 已完成项
-1. 建立 `m2-voice` 分支，补充 `AVFoundation` 链接与麦克风 TCC 权限检测（`sh_microphone_auth_status` / `sh_request_microphone_access`），接入 `permissions.rs` 与 `sayhand check`（同时将 `audio.rs` / `main.rs` 提示词改为跨平台「系统默认 / 系统麦克风权限」）。
-2. 修复 macOS `kCGEventFlagsChanged` 按键说话热键 Bug：`src/macos/keys.rs` 新增 `flags_before_modifier` 剥离当前按下的修饰键位（对齐 Windows `WH_KEYBOARD_LL` pre-state 语义），`src/macos/input_hook.rs` 在 `ev.kind == 3` 时调用；`src/keys.rs` 新增 `opt` / `right_option` / `roption` / `right_opt` 别名并在 macOS 上显示为「右 Option」。
-3. 修复实机闭环暴露的 macOS 前台窗口检测与 `OpenApp` 集成问题：
-   - `NSWorkspace.sharedWorkspace.frontmostApplication` 在无 `NSRunLoop` 的 CLI / 后台线程中返回过期缓存；将 `sh_front_window` 与 `sh_is_app_frontmost` 切换为无缓存的 `CGWindowListCopyWindowInfo` z-order 实时查询（取最顶层 `layer == 0` 且可见窗口）。
-   - `InputSink::is_front_app`（默认 `false`）+ `src/macos/input.rs::open_app` 启动后轮询等待目标应用切至顶层，避免冷启动或应用已在前台时误报「窗口未切换到前台」。
-4. 新增 `src/macos/acceptance.rs::m2_live_voice_acceptance`（`#[ignore]`），完成全链路实机验收：
-   - **Part A**：`cpal` CoreAudio 真实麦克风采集（MacBook Air 麦克风，48000 Hz 单声道 f32，连续交付 960 样本/40ms 分块）。
-   - **Part B**：`opus` + `openh264` + `webrtc` Live 通道（真实 ScreenCaptureKit `1710×1112` H.264 解码画面 + 29 个 Opus 音频包 + DataChannel JSON 往返）。
-   - **Part C**：真实 `CGEventTap` 监听 `F8` 与 `Right Option`（`[Talk(true), Talk(false)]`）。
-   - **Part D**：按住真实 `Right Option` 触发 `Agent` 录音 → 本地 ASR 回传中文指令 → 本地 Vision SSE（携带真实 ScreenCaptureKit JPEG）→ M1 `RealInput` (`--execute`) 打开文本编辑、`Cmd+N`、输入 `"SayHand M2 语音闭环 OK"`（截图目检一致）。
-5. 验证结果：
-   - `cargo build`：0 errors / 58 warnings（零新增警告）。
-   - `cargo test --no-fail-fast`：**452 passed / 15 failed / 4 ignored**（15 项失败均为 M3/M4/M5 已知占位与定时器抖动，全部语音/音频/WebRTC/转写/热键单测通过）。
-   - `sayhand check`：识别 `MacBook Air麦克风（48000 Hz，1 声道，f32，系统默认）`，四项权限（屏幕录制 / 辅助功能 / 输入监控 / 麦克风）全部「已授权」。
-   - `sayhand mic`：实测实时 dB 电平条，结果 `有声音，最大 -38 dB`。
-   - `cargo test m2_live_voice_acceptance -- --ignored --nocapture`：**1 passed（8.20s）**。
+1. `build.rs` 新增编译 `src/macos/ui_bridge.m`（ARC），链接 `CoreText` / `WebKit` / `QuartzCore`。
+2. `src/macos/bridge.m` 新增线程安全截图排除窗口登记表（`g_excluded_windows` / `sh_register_excluded_window` / `sh_refresh_capture_filters`），动态更新活跃 `SCStream` 的 `SCContentFilter initWithDisplay:excludingWindows:`。
+3. 新增 `src/macos/ui_bridge.m` 与 `src/macos/ui_bridge.rs`：
+   - AppKit 生命周期与菜单（`NSApplicationActivationPolicyAccessory`、隐藏 Edit 菜单支持 Cmd+C/V/X/A/Z）、`sh_display_top_inset`、剪贴板/弹窗/打开链接。
+   - CoreGraphics + CoreText 渲染器（top-down premultiplied BGRA、`PingFangSC-Medium`、圆头描边+阴影、圆角底板、8 向无底描边字、`Writing` 渐进显现）。
+   - `ShLayerWindow`（`NSWindowSharingNone` + `SCContentFilter` 排除可选）、`ShTypeBox`（`hasMarkedText` 兼容中文输入法、宽度滞后、前台焦点恢复）、`ShTray`（`NSStatusItem` + 动态菜单）、`ShSettingsWin`（`WKWebView` + `WKUserScript` shim 零改动托管 `assets/settings.html`）。
+4. 完成 `src/macos/{annotate_window,type_box,ball,tray,settings_window}.rs`，并在 `src/{main,ball,overlay}.rs` 做最小 `#[cfg(target_os = "macos")]` 接线。
+5. `src/macos/tray.rs::refresh` 补齐 `Weak<App>` 状态联动 `set_pale(app.paused())`。
+6. 验证基线：
+   - `cargo build`：0 errors / 8 warnings（新增 M3 macOS 代码 0 警告）。
+   - `sayhand annotate-demo --png`：27 帧全部生成并目检通过（箭头、圆圈、方框、波浪线、底板字、无底描边字、关闭叉 `×`）。
+   - `cargo test --no-fail-fast`：**473 passed / 14 failed / 4 ignored**（较 M2 的 452 passed 新增 +21 通过，`sim::tests::marks_are_on_the_pictures_the_model_gets` 已通过；14 项失败为 12 项 M4 `wincrypt` + 1 项 M5 `ledger` + 1 项定时器抖动，零回归）。
 
 ## 修改文件列表
 - `build.rs`, `TASK_STATE.md`
-- `src/{audio,executor,input,keys,main}.rs`
-- `src/macos/{acceptance,bridge,input,input_hook,keys,permissions}.rs`, `src/macos/bridge.m`
+- `src/{ball,main,overlay}.rs`
+- `src/macos/{annotate_window,ball,bridge,mod,settings_window,tray,type_box,ui_bridge}.rs`
+- `src/macos/{bridge,ui_bridge}.m`
 
-## 下一步待办（M3 小球 UI）
-- 从 `mac-port` 创建 `m3-ball-ui` 分支。
-- 实现 AppKit 悬浮小球、状态胶囊、无边框输入框（兼容中文输入法）、光标叠加层、CoreGraphics 屏幕标注、`NSStatusItem` 菜单栏图标与 WKWebView 设置窗口。
+## 下一步待办
+- 在 `src/app.rs` 增加 `#[cfg(test)]` 构造辅助，在 `src/macos/acceptance.rs` 新增并实跑 `m3_live_ui_acceptance`（菜单栏与小球、点击输入中文、ScreenCaptureKit 截图排除量化验证、`marks` 可采、WKWebView 设置窗口渲染与目检）。
+- 更新 `TASK_STATE.md` 与 `~/Documents/SayHand-mac移植计划.md` 标记 M3 已完成。
+- 提交 `m3-ball-ui`，`--no-ff` 合并回 `mac-port`，仅推送 `origin mac-port m3-ball-ui`（严禁推送 `upstream`）。

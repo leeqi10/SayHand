@@ -3,6 +3,7 @@
 //! in `src/main.rs` (`annotate_window`, `ball`, `capture`, `settings_window`, `tray`, `type_box`, `wincrypt`)
 //! are intentionally NOT declared here to avoid duplicate module definitions.
 
+pub mod ball;
 pub mod bridge;
 pub mod displays;
 pub mod input;
@@ -10,6 +11,7 @@ pub mod input_hook;
 pub mod keys;
 pub mod permissions;
 pub mod start_menu;
+pub mod ui_bridge;
 
 #[cfg(test)]
 mod acceptance;
