@@ -57,6 +57,28 @@ SayHand macOS 版为 **Apple Silicon (`arm64`) / macOS 14.0+** 原生移植版�
 
 执行任务时，所选操作服务会收到截图和任务内容。请先用“打开计算器”等无外发操作验证。保留发送前确认，避免误发。
 
+### 可选的本机中文听写（MLX Whisper Small + New API）
+
+在 Apple Silicon 上，`tools/whisper_server.py` 可以为 SayHand 处理 16 kHz 单声道 PCM16 WAV。服务预热后监听 `127.0.0.1:18765`，在内存中处理录音，不记录转写内容。操作模型仍会收到指令文字和执行所需的截图。
+
+1. 在仓库根目录执行以下命令。需要 `uv` 和 Python 3.12。密钥只在首次安装时生成。
+   ```bash
+   umask 077
+   dir="$HOME/Library/Application Support/SayHand/WhisperSmall"
+   mkdir -p "$dir/model"
+   cp tools/whisper_server.py "$dir/"
+   uv venv --no-project --python 3.12 "$dir/venv"
+   uv pip install --python "$dir/venv/bin/python" mlx-whisper==0.4.3
+   test -f "$dir/backend.key" || openssl rand -hex 32 > "$dir/backend.key"
+   ```
+2. 将 [Whisper Small MLX](https://huggingface.co/mlx-community/whisper-small-mlx) 的 `config.json` 和 `weights.npz` 放到 `$dir/model/`。启动后另开终端用 `curl http://127.0.0.1:18765/health` 确认状态为 `ready`。如需登录时启动，可将相同命令的绝对路径和参数配置到用户 LaunchAgent。
+   ```bash
+   "$dir/venv/bin/python" -I "$dir/whisper_server.py"
+   ```
+3. 在 New API 新增 OpenAI 类型渠道，模型填 `whisper-1`，选择令牌可用的分组，渠道密钥取自 `backend.key`。OrbStack 容器可用 `http://host.docker.internal:18765` 作为渠道地址，原生部署用 `http://127.0.0.1:18765`。不要追加 `/v1`。先从网关所在环境测试 `/health`。同分组内其他有权限的令牌也能使用此渠道，网关按其计费设置记录用量。
+4. 在 SayHand 的「听写模型」中**新建独立服务**，例如 Whisper Small。地址填 `http://localhost:3000/v1/audio/transcriptions`，使用 New API 客户端令牌，模型填 `whisper-1`。点「测试」并在成功后点「使用」。同一个服务的操作和听写共用地址，直接编辑原操作服务会连带修改聊天接口。
+5. 若提示“没有这个模型”，检查网关分组、渠道启用状态和令牌可用模型。请通过听写测试验证音频，聊天接口测试无法验证转写。停用前先在 SayHand 切回原听写服务，再禁用该渠道并停止本机服务。
+
 ### 单实例和权限
 
 请从 `/Applications/SayHand.app` 启动。使用同一配置目录的新版图形应用通过文件锁保证只运行一份。升级前先退出旧版。重新签名后，系统可能要求重新授权。若提示缺少录屏权限，在「系统设置 → 隐私与安全性 → 录屏与系统录音」中允许这份应用，再点「重试」或重启。缺少权限时，图形界面会暂停启动执行引擎，避免指令无限等待。
