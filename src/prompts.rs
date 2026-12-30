@@ -28,6 +28,7 @@ const SETTINGS_TEXT: &str = include_str!("../defaults/settings.toml");
 /// Parts of the prompts that are sent only in certain cases, by the names they have in the files.
 const SMALL: &str = "small_image";
 const TWICE: &str = "second_look";
+const PRECISE: &str = "precise";
 const AHEAD: &str = "ahead";
 const FILM: &str = "film";
 const ASK_FIRST: &str = "ask_first";
@@ -41,6 +42,7 @@ const NO_OPEN_TASK: &str = "no_open_task";
 const MEMORY: &str = "memory";
 const CHINESE: &str = "chinese";
 const ENGLISH: &str = "english";
+const WIPE_ALONG: &str = "erase_along";
 
 /// What a provider of this make is delivered with.
 fn texts_for(api: Api) -> &'static [Text] {
@@ -63,6 +65,8 @@ pub struct Case {
     pub parts: bool,
     /// Before it presses something small, it gets a second look at the place, enlarged.
     pub twice: bool,
+    /// It gets one before every press.
+    pub precise: bool,
     /// The user wants to be asked before what cannot be undone.
     pub ask_first: bool,
     /// This program runs as administrator.
@@ -81,6 +85,10 @@ pub struct Case {
     pub records: bool,
     /// The user reads English and not Chinese.
     pub english: bool,
+    /// What a step opens or loads is looked at early.
+    pub short_wait: bool,
+    /// Wiping marks is one of the steps `act` takes, and no function of its own: so it comes in one answer with the steps after it.
+    pub wipe_step: bool,
 }
 
 /// Texts by name, from one TOML file.
@@ -169,6 +177,27 @@ impl Named {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn macos_defaults(text: &str) -> String {
+    let mut text = text.replace("Windows 电脑", "Mac（macOS）")
+        .replace("Windows PC", "Mac")
+        .replace("像人那样打开程序：按 win、打名字、回车，一次做完。", "按应用名称打开或激活程序。")
+        .replace("开始菜单", "应用程序文件夹")
+        .replace("任务栏", "程序坞")
+        .replace("记事本", "文本编辑")
+        .replace("ctrl+end", "cmd+down")
+        .replace("ctrl+f", "cmd+f")
+        .replace("ctrl+l", "cmd+l")
+        .replace("alt+f4", "cmd+w")
+        .replace("win+r", "cmd+space");
+    if let Some(start) = text.find("- 程序这次不是以管理员身份启动的")
+        && let Some(end) = text[start..].find('\n')
+    {
+        text.replace_range(start..start + end, "- 按 macOS 方式操作。Command 写作 cmd，Option 写作 alt。无法点击或输入时，提示用户检查辅助功能权限。");
+    }
+    text
+}
+
 impl Default for Prompts {
     fn default() -> Self {
         Self::of(Api::OpenAi)
@@ -183,7 +212,16 @@ impl Prompts {
 
     /// `text`: what the user has in a file of a folder, if there is one.
     fn read(provider: &str, api: Api, text: impl Fn(&str, &str) -> Result<Option<String>>) -> Result<Self> {
-        let get = |folder: &str, all: &[Text], name: &str| anyhow::Ok(text(folder, name)?.unwrap_or_else(|| original(all, name).into()));
+        let get = |folder: &str, all: &[Text], name: &str| {
+            let default = original(all, name);
+            let value = text(folder, name)?.unwrap_or_else(|| default.into());
+            // Adapt only files shipped with the app. Never rewrite a user's own instructions.
+            #[cfg(target_os = "macos")]
+            if value == default {
+                return Ok::<_, anyhow::Error>(macos_defaults(&value));
+            }
+            anyhow::Ok(value)
+        };
         let prompt = |folder: &str, all: &[Text], name: &str, parts: &[&str]| -> Result<String> {
             let (t, file) = (get(folder, all, name)?, format!("{folder}/{name}"));
             check_parts(&file, &t, parts)?;
@@ -194,7 +232,7 @@ impl Prompts {
         let named = |folder: &str, all: &[Text], name: &str| Named::read(&format!("{folder}/{name}"), &get(folder, all, name)?, original(all, name));
         let own = texts_for(api);
         Ok(Self {
-            main: prompt(provider, own, "system.md", &[SMALL, TWICE, ASK_FIRST, NOT_ADMIN, STREAMED, WHOLE, AHEAD, FILM, OPEN_TASK, NO_OPEN_TASK, MEMORY, CHINESE, ENGLISH])?,
+            main: prompt(provider, own, "system.md", &[SMALL, TWICE, PRECISE, ASK_FIRST, NOT_ADMIN, STREAMED, WHOLE, AHEAD, FILM, OPEN_TASK, NO_OPEN_TASK, MEMORY, CHINESE, ENGLISH, WIPE_ALONG])?,
             quick: prompt(provider, own, "quick.md", &[MARKS_NOW, MARKS_PAST, STREAMED, WHOLE])?,
             watch: prompt(LIVE, &FOR_LIVE, "watch.md", &[])?,
             listen: prompt(LIVE, &FOR_LIVE, "listen.md", &[])?,
@@ -206,7 +244,7 @@ impl Prompts {
 
     pub fn main(&self, c: Case) -> String {
         let open = c.open_task && !c.whole;
-        pick(&self.main, &[(SMALL, c.small), (TWICE, c.twice), (ASK_FIRST, c.ask_first), (NOT_ADMIN, !c.elevated), (STREAMED, !c.whole), (WHOLE, c.whole), (AHEAD, c.whole && c.ahead), (FILM, c.film), (OPEN_TASK, open), (NO_OPEN_TASK, !open), (MEMORY, c.memory), (CHINESE, !c.english), (ENGLISH, c.english)])
+        pick(&self.main, &[(SMALL, c.small), (TWICE, c.twice), (PRECISE, c.precise), (ASK_FIRST, c.ask_first), (NOT_ADMIN, !c.elevated), (STREAMED, !c.whole), (WHOLE, c.whole), (AHEAD, c.whole && c.ahead), (FILM, c.film), (OPEN_TASK, open), (NO_OPEN_TASK, !open), (MEMORY, c.memory), (CHINESE, !c.english), (ENGLISH, c.english), (WIPE_ALONG, c.wipe_step)])
     }
 
     /// `marks`: something of ours is on the screen. `past`: something was.
@@ -377,7 +415,7 @@ pub fn write_text(path: &Path, text: &str) -> Result<()> {
 mod tests {
     use super::*;
 
-    const ALL: Case = Case { screens: true, small: true, parts: false, twice: false, ask_first: true, elevated: false, whole: false, ahead: false, film: false, open_task: false, memory: true, records: true, english: false };
+    const ALL: Case = Case { screens: true, small: true, parts: false, twice: false, precise: false, ask_first: true, elevated: false, whole: false, ahead: false, film: false, open_task: false, memory: true, records: true, english: false, short_wait: false, wipe_step: true };
 
     fn folder(name: &str) -> Home {
         let dir = std::env::temp_dir().join(format!("sayhand-{name}-{}", std::process::id()));
@@ -387,12 +425,27 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
+    fn macos_uses_native_keys_and_preserves_user_prompts() {
+        for api in [Api::OpenAi, Api::DeepSeek, Api::Custom] {
+            let p = Prompts::of(api);
+            assert!(p.main(ALL).contains("macOS"));
+            assert!(!p.main(ALL).contains("Windows"));
+            assert!(p.tool("hotkey").contains("cmd+f"));
+            assert!(p.tool("open_app").contains("应用程序"));
+        }
+        let p = Prompts::read("custom", Api::Custom, |_, name| Ok((name == "system.md").then(|| "Windows 电脑".into()))).unwrap();
+        assert_eq!(p.main(ALL).trim(), "Windows 电脑");
+    }
+
+    #[test]
     fn parts_are_sent_only_when_they_apply() {
         let p = Prompts::default();
         let none = p.main(Case { elevated: true, ..Case::default() });
         let all = p.main(ALL);
         assert!(!none.contains("ask_confirm") && !none.contains("look_closer") && !none.contains("管理员"));
-        assert!(all.contains("ask_confirm") && all.contains("look_closer") && all.contains("管理员"));
+        assert!(all.contains("ask_confirm") && all.contains("look_closer"));
+        assert!(all.contains(if cfg!(target_os = "macos") { "辅助功能权限" } else { "管理员" }));
         for t in [&none, &all, &p.quick(true, false, false), &p.quick(true, false, true), &p.live(true).to_string(), &p.live(false).to_string()] {
             assert!(!t.contains("{{") && !t.contains("//") && !t.contains("\n\n\n"), "{t}");
         }
@@ -430,7 +483,7 @@ mod tests {
             // what was put off is over, or everybody in the room would still be heard
             assert!(p.main(ALL).contains("没有别的要做就 wait for=user") && !p.main(on).contains("没有别的要做就 wait for=user") && p.main(on).contains("没有别的要做就 done"));
             assert_eq!(p.main(Case { whole: true, ..on }), p.main(Case { whole: true, ..ALL }));
-            assert!(p.note("still_open", &[("seconds", 70)]).contains(" 70 秒") && !p.note("mouse_taken", &[]).is_empty() && p.note("hands_off", &[("seconds", 3)]).contains(" 3 秒"));
+            assert!(p.note("still_open", &[("seconds", 70)]).contains(" 70 秒") && p.note("just_done", &[("seconds", 9)]).contains(" 9 秒") && !p.note("mouse_taken", &[]).is_empty() && p.note("hands_off", &[]).contains("reply"));
         }
     }
 

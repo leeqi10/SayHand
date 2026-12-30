@@ -109,6 +109,7 @@ unsafe extern "C" {
         ctx: *mut c_void,
         out_row_h: *mut i32,
     ) -> *mut c_void;
+    pub fn sh_typebox_focus(ptr: *mut c_void);
     pub fn sh_typebox_set_frame(ptr: *mut c_void, x0: i32, y0: i32, x1: i32, y1: i32);
     pub fn sh_typebox_close(ptr: *mut c_void);
 

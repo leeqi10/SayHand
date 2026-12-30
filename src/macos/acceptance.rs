@@ -153,7 +153,13 @@ fn m1_live_acceptance() {
         follows: false,
         grip: Grip::default(),
         search: false,
-        eager: false,
+        eager: None,
+        short: false,
+        closer: None,
+        look: None,
+        notes: Default::default(),
+        paces: (&crate::config::Mouse::default()).into(),
+        letter: 0,
     };
     let (jtx, jrx) = channel();
     let (otx, orx) = channel::<Outcome>();
@@ -172,7 +178,7 @@ fn m1_live_acceptance() {
         };
         let id = *step;
         *step += 1;
-        jtx.send(Job::Do { gen_: gen_val, step: id, action, basis, follows }).unwrap();
+        jtx.send(Job::Do { look: None, gen_: gen_val, step: id, action, basis, follows }).unwrap();
         orx.recv_timeout(Duration::from_secs(10)).expect("executor outcome")
     };
 
@@ -225,6 +231,7 @@ fn m1_live_acceptance() {
     let pause_frame = store.latest().unwrap();
     let t_pause = Instant::now();
     jtx.send(Job::Do {
+        look: None,
         gen_: gen_pre_takeover,
         step: step_id,
         action: Action::Pause { ms: 3000 },
@@ -256,13 +263,14 @@ fn m1_live_acceptance() {
     assert!(matches!(o_abort.kind, Kind::Aborted { .. }), "expected Aborted, got {:?}", o_abort.kind);
     assert!(pause_elapsed < Duration::from_millis(1000), "abort took too long: {pause_elapsed:?}");
     assert!(generation.load(Ordering::Relaxed) > gen_pre_takeover);
-    assert!(events.lock().unwrap().iter().any(|(_, e)| matches!(e, GuardEv::Takeover(Touch::Key))));
+    assert!(events.lock().unwrap().iter().any(|(_, e)| matches!(e, GuardEv::Takeover(Touch::Key, None))));
 
     // 5b. Real double-Esc emergency stop via untagged (tag = 0) Esc x2
     events.lock().unwrap().clear();
     let gen_pre_stop = generation.load(Ordering::Relaxed);
     let pause_frame2 = store.latest().unwrap();
     jtx.send(Job::Do {
+        look: None,
         gen_: gen_pre_stop,
         step: step_id,
         action: Action::Pause { ms: 3000 },
@@ -461,7 +469,7 @@ fn m2_live_voice_acceptance() {
 
         // ---- Part D: Full voice instruction closed loop driving M1 RealInput (--execute) ----
         let wav_path = tmp_dir.join("voice-cmd.wav");
-        let wav_bytes = transcriber::wav(&transcriber::tests::speech(1.1));
+        let wav_bytes = transcriber::wav(&transcriber::tests::speech(1.1), crate::audio::RATE);
         std::fs::write(&wav_path, &wav_bytes).expect("write temp wav");
 
         let asr_samples = Arc::new(Mutex::new(0usize));
@@ -607,7 +615,13 @@ fn m2_live_voice_acceptance() {
             follows: false,
             grip: Grip::default(),
             search: false,
-            eager: false,
+            eager: None,
+            short: false,
+            closer: None,
+            look: None,
+            notes: Default::default(),
+            paces: (&crate::config::Mouse::default()).into(),
+            letter: 0,
         };
         let (jtx, jrx) = channel();
         let htx = tx.clone();
@@ -626,6 +640,7 @@ fn m2_live_voice_acceptance() {
             .expect("start CGEventTap for closed loop");
 
         let case = Case {
+            precise: false, short_wait: false, wipe_step: true,
             screens: false,
             small: false,
             parts: false,
@@ -908,9 +923,9 @@ fn m4_live_accounts_acceptance() {
         std::fs::write(&settings_path, patched).unwrap();
 
         let safe = Safe::new_for_test(tmp_dir.join("ds-safe"));
-        let bad = accounts.connect_with_safe(&safe, Who::DeepSeek, "sk-wrong-key", "").await;
+        let bad = accounts.connect_with_safe(&safe, crate::accounts::Side::Work, Who::DeepSeek, "sk-wrong-key").await;
         assert!(bad.is_err(), "wrong DeepSeek key must be rejected");
-        accounts.connect_with_safe(&safe, Who::DeepSeek, "sk-m4-deepseek-valid", "").await.expect("valid DeepSeek key must connect");
+        accounts.connect_with_safe(&safe, crate::accounts::Side::Work, Who::DeepSeek, "sk-m4-deepseek-valid").await.expect("valid DeepSeek key must connect");
         let sealed_raw = std::fs::read(safe.folder().join("DEEPSEEK_API_KEY.dat")).expect("sealed key file");
         assert!(!sealed_raw.windows(10).any(|w| w == b"sk-m4-deep"), "DeepSeek key must be encrypted at rest");
         assert_eq!(accounts.api(), Api::DeepSeek, "connect must switch provider to deepseek");
@@ -924,6 +939,7 @@ fn m4_live_accounts_acceptance() {
             quality: 80,
             prompts: Arc::new(Prompts::default()),
             case: Case {
+                precise: false, short_wait: false, wipe_step: true,
                 screens: false, small: false, parts: false, twice: false, ahead: false,
                 ask_first: false, elevated: false, whole: true, film: false, open_task: false,
                 memory: false, records: false, english: false,

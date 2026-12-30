@@ -1006,6 +1006,16 @@ void *sh_typebox_open(
     return (void *)CFBridgingRetain(h);
 }
 
+void sh_typebox_focus(void *ptr) {
+    if (!ptr) return;
+    ShTypeBoxHandle *h = (__bridge ShTypeBoxHandle *)ptr;
+    sh_on_main(^{
+        if (atomic_load(&h->_done) || !h->_panel) return;
+        [h->_panel makeKeyAndOrderFront:nil];
+        [h->_panel makeFirstResponder:h->_tv];
+    });
+}
+
 void sh_typebox_set_frame(void *ptr, int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
     if (!ptr) return;
     ShTypeBoxHandle *h = (__bridge ShTypeBoxHandle *)ptr;

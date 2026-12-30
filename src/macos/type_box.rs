@@ -91,6 +91,10 @@ pub struct TypeBox {
 unsafe impl Send for TypeBox {}
 
 impl TypeBox {
+    pub fn focus(&self) {
+        unsafe { ui_bridge::sh_typebox_focus(self.ptr) };
+    }
+
     pub fn show(&self, area: [i32; 4]) {
         if self.at.replace(area) != area {
             let [x0, y0, x1, y1] = area;

@@ -6,7 +6,7 @@ use crate::displays::{Display, View};
 use crate::frame::{Frame, FrameStore};
 use crate::macos::{bridge, displays as mac_displays, permissions};
 use std::ffi::{c_char, c_void};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -112,7 +112,17 @@ impl Drop for ScStream {
 }
 
 /// Capture runs only while this exists.
-pub struct Capture(Arc<AtomicBool>);
+pub struct Capture(Arc<AtomicBool>, Arc<Mutex<Vec<News>>>);
+
+pub enum News {
+    Nothing(String),
+}
+
+impl Capture {
+    pub fn news(&self) -> Vec<News> {
+        std::mem::take(&mut *self.1.lock().unwrap())
+    }
+}
 
 impl Drop for Capture {
     fn drop(&mut self) {
@@ -124,6 +134,8 @@ impl Drop for Capture {
 pub fn start(store: Arc<FrameStore>, fps: u32, view: Arc<View>) -> Capture {
     let stop = Arc::new(AtomicBool::new(false));
     let s = stop.clone();
+    let news = Arc::new(Mutex::new(Vec::new()));
+    let events = news.clone();
     std::thread::spawn(move || {
         let mut told = false;
         let renew = || {
@@ -144,14 +156,14 @@ pub fn start(store: Arc<FrameStore>, fps: u32, view: Arc<View>) -> Capture {
         'open: while !s.load(Ordering::Relaxed) {
             if !permissions::is_screen_capture_granted() {
                 if !std::mem::replace(&mut told, true) {
+                    events.lock().unwrap().push(News::Nothing("Screen Recording permission missing".into()));
                     crate::say!("截屏不可用：缺少 macOS「屏幕录制」权限，请在「系统设置 → 隐私与安全性 → 录屏与系统录音」中授权并重启");
                 }
                 std::thread::sleep(Duration::from_millis(500));
                 continue;
             }
             renew();
-            let (fg, on) = crate::displays::front(&view.displays());
-            view.follow(fg, on);
+            view.look();
             let want = view.want();
             let Some(target) = view.displays().get(want).copied() else {
                 std::thread::sleep(Duration::from_millis(200));
@@ -161,7 +173,8 @@ pub fn start(store: Arc<FrameStore>, fps: u32, view: Arc<View>) -> Capture {
                 Ok(st) => st,
                 Err(e) => {
                     if !std::mem::replace(&mut told, true) {
-                        crate::say!("截屏不可用：{e}");
+                        events.lock().unwrap().push(News::Nothing(e.clone()));
+                    crate::say!("截屏不可用：{e}");
                     }
                     std::thread::sleep(Duration::from_millis(500));
                     continue;
@@ -176,8 +189,7 @@ pub fn start(store: Arc<FrameStore>, fps: u32, view: Arc<View>) -> Capture {
                         continue 'open;
                     }
                 }
-                let (fg, on) = crate::displays::front(&view.displays());
-                if view.follow(fg, on).is_some() || view.want() != want {
+                if view.look().is_some() || view.want() != want {
                     continue 'open;
                 }
                 if let Some(err) = stream.stopped_error() {
@@ -188,5 +200,5 @@ pub fn start(store: Arc<FrameStore>, fps: u32, view: Arc<View>) -> Capture {
             }
         }
     });
-    Capture(stop)
+    Capture(stop, news)
 }

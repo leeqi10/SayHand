@@ -50,15 +50,15 @@ pub fn display_id_for(target: &Display) -> Option<u32> {
         .map(|m| m.display_id)
 }
 
-pub fn front(displays: &[Display]) -> (u64, Option<usize>) {
+pub fn front(displays: &[Display], mouse: Option<usize>) -> crate::displays::Front {
+    use crate::displays::Front;
     let Some((win, _)) = bridge::front_window() else {
-        return (0, None);
+        return Front { mouse, ..Front::default() };
     };
-    if !win.has_bounds || win.is_spotlight {
-        return (win.window_id, None);
-    }
-    let on = holding(displays, (win.x, win.y, win.x + win.w, win.y + win.h));
-    (win.window_id, on)
+    let on = if win.has_bounds && !win.is_spotlight {
+        holding(displays, (win.x, win.y, win.x + win.w, win.y + win.h))
+    } else { None };
+    Front { window: win.window_id, on, ours: win.pid as u32 == std::process::id(), mouse }
 }
 
 pub fn front_id() -> u64 {

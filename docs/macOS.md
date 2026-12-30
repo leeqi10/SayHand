@@ -25,8 +25,8 @@ SayHand macOS 版为 **Apple Silicon (`arm64`) / macOS 14.0+** 原生移植版�
 
 测试包默认使用 **ad-hoc 签名**（未经过 Apple 公证 Notarization）：
 
-- **DMG 安装**：打开 `SayHand-0.2.0-macos-arm64.dmg`，将 `SayHand.app` 拖入 `Applications`。
-- **ZIP 安装**：解压 `SayHand-0.2.0-macos-arm64.zip`，将 `SayHand.app` 移至 `/Applications`。
+- **DMG 安装**：打开 `SayHand-0.3.0-macos-arm64.dmg`，将 `SayHand.app` 拖入 `Applications`。
+- **ZIP 安装**：解压 `SayHand-0.3.0-macos-arm64.zip`，将 `SayHand.app` 移至 `/Applications`。
 - **解除隔离属性**（若 macOS 提示“无法打开 / 已损坏”）：
   ```bash
   xattr -cr /Applications/SayHand.app
@@ -46,7 +46,22 @@ SayHand macOS 版为 **Apple Silicon (`arm64`) / macOS 14.0+** 原生移植版�
 
 ---
 
-## 4. 账号配置（DeepSeek API / ChatGPT 订阅）
+## 4. 账号和模型配置
+
+### 自定义 API
+
+1. 在菜单栏打开「设置 → 操作模型 → 自定义」。首次引导时可选择「自定义 API」。
+2. 填写可信的服务地址（通常以 `/v1` 结尾）、API Key 和模型名。操作模型必须支持图片和工具调用。服务若不要求密钥，可留空。
+3. 点「测试」。程序用内置图片探测 OpenAI Responses、Chat Completions 或 Anthropic Messages 协议，可能产生少量费用。测试成功后点「使用」才会切换。
+4. 可在「听写模型」里单独选择语音服务，包括继续使用 DeepSeek。自定义听写测试用系统合成的示例音频。自定义指令可在设置里编辑。
+
+执行任务时，所选操作服务会收到截图和任务内容。请先用“打开计算器”等无外发操作验证。保留发送前确认，避免误发。
+
+### 单实例和权限
+
+请从 `/Applications/SayHand.app` 启动。使用同一配置目录的新版图形应用通过文件锁保证只运行一份。升级前先退出旧版。重新签名后，系统可能要求重新授权。若提示缺少录屏权限，在「系统设置 → 隐私与安全性 → 录屏与系统录音」中允许这份应用，再点「重试」或重启。缺少权限时，图形界面会暂停启动执行引擎，避免指令无限等待。
+
+### 内置服务
 
 1. **DeepSeek API**：打开菜单栏 →「设置」，粘贴 DeepSeek API Key 即可验证并加密保存（也可通过环境变量 `DEEPSEEK_API_KEY` 或配置目录 `.env` 提供）。
 2. **ChatGPT 订阅（OAuth + PKCE）**：在设置窗口点击登录，或在终端运行：

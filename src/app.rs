@@ -49,6 +49,33 @@ pub enum Heard {
     Typing,
 }
 
+/// Whether the user has switched the listening off. It outlives the work, which knows more about it, but may be gone before it can say so.
+#[derive(Default)]
+struct Switch(AtomicBool);
+
+impl Switch {
+    /// Pressed just now, before anything has come of it.
+    fn turn(&self, off: bool) {
+        self.0.store(off, Ordering::Relaxed);
+    }
+
+    /// Only what is new counts: what the work said before the press may arrive after it.
+    fn told(&self, old: &Face, new: &Face) {
+        if old.off != new.off {
+            self.turn(new.off);
+        }
+    }
+
+    /// What the work begins with.
+    fn args(&self) -> Vec<String> {
+        let mut all = vec!["--execute".into()];
+        if !self.0.load(Ordering::Relaxed) {
+            all.push("--start".into());
+        }
+        all
+    }
+}
+
 pub struct App {
     pub ball: Ball,
     /// Shared by the ball, which knows where its buttons are, and the mouse hook.
@@ -66,6 +93,8 @@ pub struct App {
     guiding: AtomicBool,
     /// The user does not want to see the ball while nothing goes on.
     hidden: AtomicBool,
+    /// Nobody is to be listened to. The work begins anew with every change of the settings, and the microphone must not open with it.
+    off: Switch,
     heard: Mutex<Heard>,
     tray: AtomicIsize,
     pub runtime: tokio::runtime::Handle,
@@ -102,7 +131,7 @@ impl App {
         }
         let (always, held) = {
             let f = self.face.lock().unwrap();
-            (f.live && f.open, f.mic)
+            (f.listens(), f.mic)
         };
         // first this, and it goes without a word
         self.hide(true);
@@ -139,6 +168,7 @@ impl App {
     fn told(&self, f: Front) {
         if let Front::Face(new) = &f {
             let old = std::mem::replace(&mut *self.face.lock().unwrap(), new.clone());
+            self.off.told(&old, new);
             if old.open != new.open {
                 self.refresh_tray();
             }
@@ -154,10 +184,7 @@ impl App {
 
     /// What the mouse and keyboard hook has found out.
     pub fn guard(&self, g: GuardEv) {
-        let listens = {
-            let f = self.face.lock().unwrap();
-            f.live && f.open
-        };
+        let listens = self.face.lock().unwrap().listens();
         let halt = g == GuardEv::Halt;
         if halt {
             // to be seen before anything has come of it
@@ -169,11 +196,12 @@ impl App {
         self.send(Ev::Guard(g));
         // whoever stops it while it listens all the time does not want to be heard either
         if halt && listens {
-            self.send(Ev::Guard(GuardEv::Session(false)));
+            self.pause(true);
         }
     }
 
     pub fn pause(&self, yes: bool) {
+        self.off.turn(yes);
         self.send(Ev::Guard(GuardEv::Session(!yes)));
     }
 
@@ -246,7 +274,7 @@ impl App {
             Wish::Line(l) => self.send(Ev::Typed(Typed::Line(l))),
             Wish::Press(Press::Menu) => self.menu(),
             Wish::Mend(x) => match x.cure() {
-                Some(Cure::Settings(page)) => self.settings(page),
+                Some(Cure::Settings) => self.settings(self.accounts().page_about(x)),
                 Some(Cure::Web(what)) => settings_window::show(what),
                 _ => self.send(Ev::Guard(GuardEv::Again)),
             },
@@ -284,6 +312,7 @@ impl App {
             read: Mutex::default(),
             guiding: AtomicBool::new(false),
             hidden: AtomicBool::new(false),
+            off: Switch::default(),
             heard: Mutex::new(Heard::Typing),
             tray: AtomicIsize::new(0),
             runtime,
@@ -313,7 +342,7 @@ async fn work(app: &Arc<App>, orders: &mut UnboundedReceiver<Order>) -> End {
         Ok(x) => x,
         Err(e) => return End::Failed(format!("{e:#}")),
     };
-    let args = Args { rest: vec!["--execute".into(), "--start".into()] };
+    let args = Args { rest: app.off.args() };
     let run = AssertUnwindSafe(crate::run(cfg, prompts, args, Some(app.clone()))).catch_unwind();
     tokio::pin!(run);
     let (mut again, mut at_once, mut tick) = (false, false, tokio::time::interval(Duration::from_millis(300)));
@@ -376,7 +405,7 @@ async fn engine(app: Arc<App>, mut orders: UnboundedReceiver<Order>) {
         app.settings("");
     }
     loop {
-        let mut trouble = None;
+        let (mut trouble, mut page) = (None, "");
         if app.guiding() {
             app.ball.engine(Engine::Off);
         } else if app.accounts().ready() {
@@ -389,14 +418,16 @@ async fn engine(app: Arc<App>, mut orders: UnboundedReceiver<Order>) {
                 End::Failed(why) => {
                     let known = Trouble::of(&why, app.accounts().api());
                     trouble = Some(known.and_then(Trouble::cure).unwrap_or(Cure::Again));
+                    page = known.map_or("", |k| app.accounts().page_about(k));
                     app.ball.engine(match known {
-                        Some(k) => Engine::Trouble { text: k.text(), button: k.button().into(), why: String::new() },
+                        // what is wrong with it the user cannot know otherwise
+                        Some(k) => Engine::Trouble { text: k.text(), button: k.button().into(), why: if k == Trouble::Unfit { why.replace(crate::trouble::OWN, "") } else { String::new() } },
                         None => Engine::Trouble { text: t("未能启动", "Couldn’t start").into(), button: t("重试", "Try again").into(), why },
                     });
                 }
             }
         } else {
-            trouble = Some(Cure::Settings(""));
+            trouble = Some(Cure::Settings);
             app.ball.engine(Engine::Trouble { text: t("未连接账号", "No account").into(), button: t("连接", "Connect").into(), why: String::new() });
         }
         loop {
@@ -409,7 +440,7 @@ async fn engine(app: Arc<App>, mut orders: UnboundedReceiver<Order>) {
                         crate::macos::permissions::prompt_missing(true);
                         break;
                     }
-                    Some(Cure::Settings(page)) => app.settings(page),
+                    Some(Cure::Settings) => app.settings(page),
                     Some(Cure::Web(what)) => settings_window::show(what),
                     None => {}
                 },
@@ -418,6 +449,15 @@ async fn engine(app: Arc<App>, mut orders: UnboundedReceiver<Order>) {
             }
         }
     }
+}
+
+/// All installed copies of the macOS bundle share the same application support directory.
+/// Keep the file in place. The OS releases the lock even if the process crashes.
+#[cfg(target_os = "macos")]
+fn lock_instance(folder: &std::path::Path) -> Result<Option<std::fs::File>> {
+    std::fs::create_dir_all(folder)?;
+    let lock = std::fs::OpenOptions::new().create(true).append(true).open(folder.join(".instance.lock"))?;
+    Ok(crate::macos::crypto_bridge::try_flock(&lock, true)?.then_some(lock))
 }
 
 /// The whole program, until the user leaves it. `guide`: with the first steps, even if they have been done before.
@@ -434,6 +474,8 @@ pub fn start(guide: bool) -> Result<()> {
         }
     }
     let home = Home::of_the_program()?;
+    #[cfg(target_os = "macos")]
+    let Some(_instance) = lock_instance(&home.0)? else { return Ok(()) };
     home.prepare()?;
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     let (orders, orders_rx) = unbounded_channel();
@@ -450,6 +492,7 @@ pub fn start(guide: bool) -> Result<()> {
         read: Mutex::default(),
         guiding: AtomicBool::new(guide),
         hidden: AtomicBool::new(false),
+        off: Switch::default(),
         heard: Mutex::new(Heard::Typing),
         tray: AtomicIsize::new(0),
         runtime: runtime.handle().clone(),
@@ -490,6 +533,50 @@ pub fn start(guide: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_user_has_switched_off_is_still_off_when_the_work_begins_anew() {
+        let begins = |s: &Switch| s.args().contains(&"--start".to_string());
+        let (on, off) = (Face { live: true, open: true, ..Default::default() }, Face { live: true, off: true, ..Default::default() });
+        let s = Switch::default();
+        assert!(begins(&s), "at first it listens");
+        s.told(&Face::default(), &on);
+        assert!(begins(&s));
+        // the button at the top; and the work is gone before it can say anything
+        s.turn(true);
+        assert!(!begins(&s));
+        s.told(&on, &Face { hears: true, ..on.clone() });
+        assert!(!begins(&s), "that was before the press");
+        // it begins anew: nothing is known about it, and then it says the same
+        s.told(&Face::default(), &off);
+        assert!(!begins(&s));
+        // the user wants it again: with the button, or in a way that only the work knows of
+        s.turn(false);
+        assert!(begins(&s));
+        s.told(&on, &off);
+        assert!(!begins(&s), "the hotkey, or nobody was there for long");
+        s.told(&off, &on);
+        assert!(begins(&s));
+        // a connection that is lost, or a key that is wrong, is no wish of the user's
+        let lost = Face { open: false, lost: true, ..on.clone() };
+        assert!(on.listens() && lost.listens() && !off.listens(), "whoever stops it while it waits does not want it to come back by itself");
+        assert!(!Face { live: false, ..on.clone() }.listens() && !Face { live: false, ..lost.clone() }.listens());
+        s.told(&on, &lost);
+        s.told(&on, &Face { open: false, ..on.clone() });
+        assert!(begins(&s));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_one_app_can_listen_at_once() {
+        let folder = std::env::temp_dir().join(format!("sayhand-instance-{}", std::process::id()));
+        let first = lock_instance(&folder).unwrap().unwrap();
+        assert!(lock_instance(&folder).unwrap().is_none());
+        drop(first);
+        assert!(lock_instance(&folder).unwrap().is_some());
+        std::fs::remove_file(folder.join(".instance.lock")).unwrap();
+        std::fs::remove_dir(folder).unwrap();
+    }
 
     #[test]
     fn the_settings_file_counts_once_somebody_is_done_with_it() {
